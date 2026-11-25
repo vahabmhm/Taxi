@@ -154,8 +154,8 @@ public static partial class T {
     int rank = ECCWeeklyLeague.Rank;
     Check(button!=null && Texts(button.transform).Contains(ECCPersianText.Fix("رتبه " + ECCUIKit.PersianDigits(rank))) && Texts(button.transform).Contains(ECCPersianText.Fix("لیگ هفتگی")), "menu button «لیگ هفتگی» with «رتبه N»");
     Check(ECCWeeklyLeague.LastShownRank==rank, "menu entry counts as the rank seen");
-    var rect = (RectTransform)button.transform; var grid = new[]{"Buttonmissions","Buttonchallenge","Buttonwheel","Buttonothergames","Buttonlogin","Buttonachievements"}.Select(FindButton).Where(b=>b!=null).Select(b=>(RectTransform)b.transform).ToList();
-    Check(grid.Count==6 && grid.All(g=>g.anchoredPosition.y - g.sizeDelta.y >= rect.anchoredPosition.y + 1), "league button sits below the feature grid, no overlap");
+    var rect = (RectTransform)button.transform; var dock = new[]{"Buttonmissions","Buttonchallenge","Buttonwheel","Buttonothergames","Buttonlogin","Buttonachievements"}.Select(FindButton).Where(b=>b!=null).ToList();
+    Check(dock.Count==6 && dock.All(g=>g.transform.parent.parent.gameObject.name=="Dock") && rect.parent.gameObject.name=="Column", "league button in the menu column, the daily features in the bottom dock ( the column ends above the dock )");
     ECCWeeklyLeague.RecordWin("c1-l3", 3, "menu-win");
     Check(Texts(button.transform).Contains(ECCPersianText.Fix("رتبه " + ECCUIKit.PersianDigits(ECCWeeklyLeague.Rank))), "rank on the button updates through the event");
     button.onClick.Invoke();

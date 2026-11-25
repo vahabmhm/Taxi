@@ -12,7 +12,8 @@ namespace EndlessCarChase
     /// - the purple «گاراژ» button top left, the coin balance top right, the title
     /// - the white level card: chapter ribbon, objective badge, «مرحله N», its goal, the stars, «شروع مرحله» and «مراحل»,
     ///   and under them the separate purple «حالت بی‌نهایت» button with the record ( so the two modes are clearly apart )
-    /// - two columns of candy buttons for the daily features, with count badges and "!" dots
+    /// - the «لیگ هفتگی» button under the card, and a bottom dock of small round icons for the daily features
+    ///   ( count badges and "!" dots ); sound, music and vibration are in the «تنظیمات» popup next to the garage
     /// - the shared coin balance button ( main menu and garage )
     /// - the daily popup sequence at the first safe main-menu entry ( daily challenge first, then the login calendar )
     /// The old menu buttons are hidden, and the new ones call their original listeners, so the scene wiring is kept.
@@ -122,7 +123,7 @@ namespace EndlessCarChase
         // ----- The CrowdRush style menu -----
 
         // Design size of the middle column ( title, level card, buttons ); it shrinks on short screens
-        const float ColumnHeight = 1266;
+        const float ColumnHeight = 930;
         const float CardWidth = 640;
         const float CardHeight = 590;
         const float GridButtonWidth = 308;
@@ -139,7 +140,6 @@ namespace EndlessCarChase
         readonly Dictionary<string, FeatureButton> features = new Dictionary<string, FeatureButton>();
 
         RectTransform column;
-        int gridIndex = 0;
 
         // The level card
         Text chapterText;
@@ -183,11 +183,17 @@ namespace EndlessCarChase
             garageRect.anchoredPosition = new Vector2(24, -26);
             garage.onClick.AddListener(OpenGarage);
 
+            // A small round settings button next to the garage: sound, music and vibration in a popup
+            BuildSettingsButton();
+
+            // The bottom dock: small round icons for the daily features
+            BuildDock();
+
             // The middle column, scaled down as one piece on short screens
             RectTransform area = ECCRuntimeUI.CreateRect("ColumnArea", menuRoot, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             area.anchorMin = Vector2.zero;
             area.anchorMax = Vector2.one;
-            area.offsetMin = new Vector2(0, 110);
+            area.offsetMin = new Vector2(0, DockHeight + 24);
             area.offsetMax = new Vector2(0, -126);
 
             column = ECCRuntimeUI.CreateRect("Column", area, new Vector2(0.5f, 1), Vector2.zero, new Vector2(720, ColumnHeight));
@@ -212,18 +218,8 @@ namespace EndlessCarChase
 
             BuildLevelCard(new Vector2(0, -186));
 
-            // Two columns of candy buttons under the card ( right to left )
-            float gridTop = -186 - CardHeight - 36;
-
-            AddFeature("missions", "مأموریت‌های امروز", ECCCarTheme.Hex(0x8E5CF7), null, Color.white, ECCDailyMissionsUI.Open, gridTop);
-            AddFeature("challenge", "چالش روز", ECCCarTheme.Hex(0xFF6B4A), null, Color.white, delegate { ECCChallengePopup.Open(gameController); }, gridTop);
-            AddFeature("wheel", "گردونه شانس", ECCCarTheme.CandyBlue, null, Color.white, ECCLuckyWheelUI.Open, gridTop);
-            AddFeature("othergames", "سایر بازی‌ها", ECCCarTheme.Hex(0x14B8A6), null, Color.white, ECCOtherGamesUI.Open, gridTop);
-            AddFeature("login", "جایزه ورود روزانه", ECCCarTheme.Hex(0xF4B400), null, Color.white, ECCLoginRewardsUI.Open, gridTop);
-            AddFeature("achievements", "دستاوردها", ECCCarTheme.Hex(0xE0A100), null, Color.white, ECCAchievementsUI.Open, gridTop);
-
-            // The weekly star league: a wide button under the grid, with the player's rank
-            BuildLeagueButton(gridTop - 3 * (GridButtonHeight + 24));
+            // The weekly star league: a wide button under the card, with the player's rank
+            BuildLeagueButton(-186 - CardHeight - 36);
 
             ECCAchievements.Changed += RefreshBadges;
 
@@ -269,34 +265,112 @@ namespace EndlessCarChase
                         existing.gameObject.SetActive(false);
                         break;
 
+                    // Hidden but kept: the settings popup's toggles call their listeners
                     case "ButtonSound":
-                        AdoptAudioButton(existing, new Vector2(94, 24), false);
+                        oldSoundButton = existing;
+                        existing.gameObject.SetActive(false);
                         break;
 
                     case "ButtonMusic":
-                        AdoptAudioButton(existing, new Vector2(0, 24), true);
+                        oldMusicButton = existing;
+                        existing.gameObject.SetActive(false);
                         break;
                 }
             }
-
-            // The phone vibration setting, next to the sound and music buttons
-            ECCAudioToggle.CreateVibration(menuRoot, new Vector2(0.5f, 0), new Vector2(-94, 24), 82);
 
             Transform oldTitle = menuCanvas.transform.Find("Title");
 
             if (oldTitle) oldTitle.gameObject.SetActive(false);
         }
 
-        /// <summary>
-        /// A themed sound / music button ( ECCAudioToggle ) in place of an old one. The old button is hidden but kept:
-        /// the new one calls its listener
-        /// </summary>
-        void AdoptAudioButton(Button button, Vector2 position, bool music)
-        {
-            // Bottom center, in one row with the vibration button ( sound on the right, then music, then vibration )
-            ECCAudioToggle.Create(menuRoot, new Vector2(0.5f, 0), position, 82, button, music);
+        Button oldSoundButton;
+        Button oldMusicButton;
 
-            button.gameObject.SetActive(false);
+        /// <summary>
+        /// A small round button right of the garage ( speaker icon ) that opens the «تنظیمات» popup
+        /// </summary>
+        void BuildSettingsButton()
+        {
+            Image face = ECCUIKit.CreateCircle("ButtonSettings", menuRoot, new Vector2(0, 1), new Vector2(268 + 36, -26 - 42), 72, ECCCarTheme.Hex(0x3B4A6B));
+            face.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+
+            Image shine = ECCUIKit.CreateCircle("Shine", face.transform, new Vector2(0.5f, 1), new Vector2(0, -20), 0, new Color(1, 1, 1, 0.18f));
+            shine.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            shine.rectTransform.sizeDelta = new Vector2(50, 26);
+            shine.raycastTarget = false;
+
+            Image oldImage = oldSoundButton ? oldSoundButton.targetGraphic as Image : null;
+
+            Image icon = ECCRuntimeUI.CreateImage("Icon", face.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(40, 40), Color.white);
+            icon.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            icon.sprite = oldImage ? oldImage.sprite : ECCCarTheme.Icon("Icons/bolt");
+            icon.preserveAspect = true;
+            icon.raycastTarget = false;
+
+            Button button = face.gameObject.AddComponent<Button>();
+            button.targetGraphic = face;
+            button.onClick.AddListener(OpenSettings);
+
+            face.gameObject.AddComponent<ECCPressScale>();
+        }
+
+        /// <summary>
+        /// «تنظیمات»: the sound, music and vibration toggles, each with a small label under it
+        /// </summary>
+        void OpenSettings()
+        {
+            if (ECCModalTracker.AnyOpen || levelSelectCanvas) return;
+
+            RectTransform panel = ECCUIKit.CreatePopup("CanvasMenuSettings", 80, new Vector2(520, 340));
+
+            Text title = ECCRuntimeUI.CreateText("Title", panel, "تنظیمات", 36, new Vector2(0.5f, 1), new Vector2(0, -48), new Vector2(400, 56), ECCCarTheme.CardInk);
+            ECCCarTheme.InkText(title, ECCCarTheme.CardInk);
+
+            ECCUIKit.CreateCloseButton(panel).onClick.AddListener(delegate { ECCUIKit.ClosePopup(panel); });
+
+            // Right to left: sound, music, vibration
+            string[] labels = { "صدا", "موسیقی", "لرزش" };
+
+            for (int index = 0; index < 3; index++)
+            {
+                Vector2 position = new Vector2((1 - index) * 150, 10);
+
+                if (index == 0) ECCAudioToggle.Create(panel, new Vector2(0.5f, 0.5f), position, 96, oldSoundButton, false);
+                else if (index == 1) ECCAudioToggle.Create(panel, new Vector2(0.5f, 0.5f), position, 96, oldMusicButton, true);
+                else ECCAudioToggle.CreateVibration(panel, new Vector2(0.5f, 0.5f), position, 96);
+
+                Text label = ECCRuntimeUI.CreateText("Label" + index, panel, labels[index], 24, new Vector2(0.5f, 0.5f), position + new Vector2(0, -80), new Vector2(140, 36), ECCCarTheme.CardSubInk);
+                ECCCarTheme.InkText(label, ECCCarTheme.CardSubInk);
+            }
+        }
+
+        // ----- The bottom dock: small round icons with short labels -----
+
+        const float DockHeight = 132;
+        const float DockIconSize = 74;
+
+        RectTransform dock;
+        int dockCount = 0;
+        const int DockSlots = 6;
+
+        void BuildDock()
+        {
+            Image bar = ECCCarTheme.CreatePanel("Dock", menuRoot, new Vector2(0.5f, 0), new Vector2(0, 12), new Vector2(0, DockHeight), new Color(0, 0, 0, 0.3f));
+            dock = bar.rectTransform;
+            dock.anchorMin = new Vector2(0, 0);
+            dock.anchorMax = new Vector2(1, 0);
+            dock.pivot = new Vector2(0.5f, 0);
+            dock.offsetMin = new Vector2(12, 12);
+            dock.offsetMax = new Vector2(-12, 12 + DockHeight);
+            bar.raycastTarget = false;
+
+            // Right to left, the daily ones first
+            AddFeature("challenge", "چالش روز", ECCCarTheme.Hex(0xFF6B4A), "Icons/clock", Color.white, delegate { ECCChallengePopup.Open(gameController); });
+            AddFeature("missions", "مأموریت‌ها", ECCCarTheme.Hex(0x8E5CF7), "Icons/target", Color.white, ECCDailyMissionsUI.Open);
+            AddFeature("wheel", "گردونه", ECCCarTheme.CandyBlue, "WheelIcon", Color.white, ECCLuckyWheelUI.Open);
+            AddFeature("login", "جایزه ورود", ECCCarTheme.Hex(0xF4B400), "Icons/gift", Color.white, ECCLoginRewardsUI.Open);
+            AddFeature("achievements", "دستاوردها", ECCCarTheme.Hex(0xE0A100), "Icons/trophy", Color.white, ECCAchievementsUI.Open);
+            AddFeature("othergames", "سایر بازی‌ها", ECCCarTheme.Hex(0x14B8A6), "Icons/play", Color.white, ECCOtherGamesUI.Open);
         }
 
         /// <summary>
@@ -426,46 +500,69 @@ namespace EndlessCarChase
         }
 
         /// <summary>
-        /// Adds a candy button to the two-column grid under the level card ( right column first ), with a count badge on
-        /// its top right corner and a "!" dot on its top left
+        /// Adds a small round icon with a short label to the bottom dock ( right to left ), with a count badge on its top
+        /// right and a "!" dot on its top left
         /// </summary>
         public Button AddFeature(string id, string label, Color color, string icon, Color iconColor, UnityEngine.Events.UnityAction onClick)
         {
-            return AddFeature(id, label, color, icon, iconColor, onClick, -186 - CardHeight - 36);
-        }
+            int slot = dockCount++;
+            float slotX = 1 - (slot + 0.5f) / Mathf.Max(DockSlots, dockCount);
 
-        Button AddFeature(string id, string label, Color color, string icon, Color iconColor, UnityEngine.Events.UnityAction onClick, float gridTop)
-        {
-            int row = gridIndex / 2;
-            bool right = gridIndex % 2 == 0;
+            // The slot ( icon + label ); the press scale is on the slot so the badge pulse on the icon stays separate
+            RectTransform holder = ECCRuntimeUI.CreateRect("Slot_" + id, dock, new Vector2(slotX, 0.5f), Vector2.zero, new Vector2(110, DockHeight));
+            holder.pivot = new Vector2(0.5f, 0.5f);
 
-            gridIndex++;
+            Vector2 center = new Vector2(0.5f, 0.5f);
+            Vector2 iconPosition = new Vector2(0, 18);
 
-            Button button = CandyButton(column, id, label, color, icon, new Vector2(GridButtonWidth, GridButtonHeight), 26);
+            Image shade = ECCUIKit.CreateCircle("Shade", holder, center, iconPosition + new Vector2(0, -5), DockIconSize, new Color(color.r * 0.68f, color.g * 0.68f, color.b * 0.68f, 1));
+            shade.rectTransform.pivot = center;
+            shade.raycastTarget = false;
 
-            RectTransform rect = (RectTransform)button.transform;
-            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 1);
-            rect.pivot = new Vector2(0.5f, 1);
-            rect.anchoredPosition = new Vector2((right ? 1 : -1) * (GridButtonWidth * 0.5f + 12), gridTop - row * (GridButtonHeight + 24));
+            Image face = ECCUIKit.CreateCircle("Button" + id, holder, center, iconPosition, DockIconSize, color);
+            face.rectTransform.pivot = center;
 
+            Image shine = ECCUIKit.CreateCircle("Shine", face.transform, new Vector2(0.5f, 1), new Vector2(0, -DockIconSize * 0.28f), 0, new Color(1, 1, 1, 0.22f));
+            shine.rectTransform.pivot = center;
+            shine.rectTransform.sizeDelta = new Vector2(DockIconSize * 0.7f, DockIconSize * 0.36f);
+            shine.raycastTarget = false;
+
+            if (string.IsNullOrEmpty(icon) == false)
+            {
+                Image image = ECCCarTheme.CreateIcon("Icon", face.transform, icon, center, Vector2.zero, DockIconSize * 0.56f, iconColor);
+                image.rectTransform.pivot = center;
+            }
+
+            Button button = face.gameObject.AddComponent<Button>();
+            button.targetGraphic = face;
             button.onClick.AddListener(onClick);
+
+            holder.gameObject.AddComponent<ECCPressScale>();
+
+            Text caption = ECCRuntimeUI.CreateText("Label", holder, label, 19, center, new Vector2(0, -42), new Vector2(110, 30), Color.white);
+            caption.resizeTextForBestFit = true;
+            caption.resizeTextMinSize = 13;
+            caption.resizeTextMaxSize = 19;
+            caption.raycastTarget = false;
+
+            RectTransform rect = face.rectTransform;
 
             FeatureButton feature = new FeatureButton { button = button };
 
             // Count badge, top right: a white ring around a red disc
-            Image badge = ECCUIKit.CreateCircle("Badge", rect, new Vector2(1, 1), new Vector2(-10, -6), 52, Color.white);
+            Image badge = ECCUIKit.CreateCircle("Badge", rect, new Vector2(1, 1), new Vector2(-4, -4), 34, Color.white);
             badge.rectTransform.pivot = new Vector2(0.5f, 0.5f);
             badge.raycastTarget = false;
 
-            Image badgeDisc = ECCUIKit.CreateCircle("Disc", badge.transform, new Vector2(0.5f, 0.5f), Vector2.zero, 42, ECCCarTheme.CandyRed);
+            Image badgeDisc = ECCUIKit.CreateCircle("Disc", badge.transform, new Vector2(0.5f, 0.5f), Vector2.zero, 28, ECCCarTheme.CandyRed);
             badgeDisc.raycastTarget = false;
 
             feature.badge = badge.rectTransform;
-            feature.badgeText = ECCUIKit.CreateNumberText("Count", badge.transform, "0", 26, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(42, 42), Color.white);
+            feature.badgeText = ECCUIKit.CreateNumberText("Count", badge.transform, "0", 18, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(28, 28), Color.white);
             badge.gameObject.SetActive(false);
 
             // "!" dot, top left: something is waiting there
-            Image dot = ECCUIKit.CreateCircle("Dot", rect, new Vector2(0, 1), new Vector2(12, -6), 40, ECCCarTheme.CandyRed);
+            Image dot = ECCUIKit.CreateCircle("Dot", rect, new Vector2(0, 1), new Vector2(6, -4), 26, ECCCarTheme.CandyRed);
             dot.rectTransform.pivot = new Vector2(0.5f, 0.5f);
             dot.raycastTarget = false;
 
@@ -473,7 +570,7 @@ namespace EndlessCarChase
             dotRing.effectColor = Color.white;
             dotRing.effectDistance = new Vector2(2, -2);
 
-            Text mark = ECCRuntimeUI.CreateText("Mark", dot.transform, string.Empty, 26, new Vector2(0.5f, 0.5f), new Vector2(0, 1), new Vector2(40, 40), Color.white);
+            Text mark = ECCRuntimeUI.CreateText("Mark", dot.transform, string.Empty, 18, new Vector2(0.5f, 0.5f), new Vector2(0, 1), new Vector2(26, 26), Color.white);
             mark.text = "!";
             mark.font = ECCCarTheme.TitleFont;
 
