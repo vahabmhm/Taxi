@@ -177,6 +177,7 @@ namespace EndlessCarChase
             ride.NextLeg();
 
             car.avoidObstacles = true;
+            car.speed *= TaxiDriver.SpeedScale;
             car.throttle = ride.cruiseThrottle;
             car.aiTarget = ride.SteerTarget;
 

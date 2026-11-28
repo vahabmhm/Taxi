@@ -70,6 +70,9 @@ namespace EndlessCarChase
         [Tooltip("The steering wheel canvas that allows you to control the player by dragging the wheel left/right")]
         public Slider steeringWheel;
 
+        // Knows which fingers are on the steering wheel
+        ECCSteeringHold steeringHold;
+
         // Various canvases for the UI
         public Transform gameCanvas;
         public Transform healthCanvas;
@@ -327,8 +330,11 @@ namespace EndlessCarChase
                             // If we have a steering wheel slider assigned, use it
                             if (steeringWheel)
                             {
-                                // If we press the mouse button, check our position relative to the screen center
-                                if (Input.GetMouseButton(0))
+                                // Only a finger on the wheel itself steers: holding a pedal with another finger must not
+                                // keep the wheel turned after the steering finger let go
+                                if (steeringHold == null) steeringHold = ECCSteeringHold.On(steeringWheel);
+
+                                if (steeringHold.IsHeld)
                                 {
                                     playerDirection = steeringWheel.value;
                                 }

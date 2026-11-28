@@ -326,8 +326,20 @@ namespace EndlessCarChase
 
             if (Screen.width <= 0 || Screen.height <= 0) return;
 
-            rect.anchorMin = new Vector2(safe.xMin / Screen.width, safe.yMin / Screen.height);
-            rect.anchorMax = new Vector2(safe.xMax / Screen.width, safe.yMax / Screen.height);
+            // Some reports ( e.g. the Editor's Game view at a fixed resolution ) give a safe area in a different pixel space
+            // than Screen.width/height. Clamp it to the screen so the UI is never pushed off it
+            Vector2 min = new Vector2(Mathf.Clamp01(safe.xMin / Screen.width), Mathf.Clamp01(safe.yMin / Screen.height));
+            Vector2 max = new Vector2(Mathf.Clamp01(safe.xMax / Screen.width), Mathf.Clamp01(safe.yMax / Screen.height));
+
+            // A safe area under half the screen in either direction is not believable: use the whole screen
+            if (max.x - min.x < 0.5f || max.y - min.y < 0.5f)
+            {
+                min = Vector2.zero;
+                max = Vector2.one;
+            }
+
+            rect.anchorMin = min;
+            rect.anchorMax = max;
             rect.offsetMin = Vector2.zero;
             rect.offsetMax = Vector2.zero;
         }

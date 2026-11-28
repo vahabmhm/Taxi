@@ -22,8 +22,8 @@ namespace EndlessCarChase
         static readonly Step[] Steps =
         {
             new Step { icon = "SteeringIcon", title = "فرمان دست توئه!", text = "فرمان پایین صفحه رو به چپ و راست بکش تا ماشین بپیچه", maxTime = 6 },
-            new Step { icon = "Icons/lock", title = "ترمز کن!", text = "دکمه‌ی قرمز ترمز رو نگه دار تا ماشین وایسه؛ ولش کنی دوباره راه می‌افته", maxTime = 9 },
-            new Step { icon = "Icons/target", title = "مسافر سوار کن", text = "جلوی آدم‌های کنار خیابون، داخل دایره‌ی رنگی ترمز کن و وایسا", maxTime = 14 },
+            new Step { icon = "Icons/lock", title = "ترمز کن!", text = "پدال ترمز سمت چپ فرمونه؛ نگهش داری ماشین کم‌کم وایمیسه. پدال گاز سمت راسته و تندترت می‌کنه", maxTime = 9 },
+            new Step { icon = "Icons/target", title = "مسافر سوار کن", text = "از داخل دایره‌ی رنگی کنار مسافر رد شو؛ تاکسی خودش وایمیسه تا سوار بشه", maxTime = 14 },
             new Step { icon = "Icons/check", title = "به مقصد برسون", text = "دنبال فلش برو و توی دایره‌ی مقصد وایسا تا کرایه بگیری", maxTime = 14 },
             new Step { icon = "Icons/shield", title = "مراقب پلیس باش", text = "چراغ قرمز، تصادف و خلاف جهت جریمه داره و پلیس دنبالت می‌کنه", maxTime = 6 },
             new Step { icon = "Icons/star", title = "آفرین، آماده‌ای!", text = "حالا زودتر از تاکسی‌های رقیب مسافرها رو سوار کن", maxTime = 2.5f },

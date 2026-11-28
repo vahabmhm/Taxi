@@ -393,7 +393,7 @@ namespace EndlessCarChase
             obstacle.damage = wreckDamage;
             obstacle.removeOnHit = true;
             obstacle.randomRotation = 0;
-            obstacle.hitEffect = gameController.playerObject ? gameController.playerObject.deathEffect : null;
+            obstacle.hitEffect = gameController.playerObject ? gameController.playerObject.hitEffect : null;
 
             ECCCarShadow.Create(wreck.transform, new Vector2(size.x, size.z));
 

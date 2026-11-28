@@ -161,7 +161,7 @@ namespace EndlessCarChase
         void Build(ECCResultCard card)
         {
             card.Badge(wrecked ? "Icons/fire" : "Icons/clock", ECCCarTheme.CandyRed, false);
-            card.Title(wrecked ? "ماشینت نابود شد!" : "وقت تمام شد!", ECCCarTheme.CandyRed, 42);
+            card.Title(wrecked ? "ماشینت از کار افتاد!" : "وقت تمام شد!", ECCCarTheme.CandyRed, 42);
             card.Line("چالش هنوز تمام نشده", 22, 32);
 
             card.InfoBox("Icons/target", ECCCarTheme.CandyOrange, mode.ProgressText, 66);

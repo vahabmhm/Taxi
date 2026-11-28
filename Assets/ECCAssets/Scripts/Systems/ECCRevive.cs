@@ -54,7 +54,7 @@ namespace EndlessCarChase
 
             ECCContinueOfferUI.Show(new ECCContinueOfferUI.Options
             {
-                title = "ماشینت نابود شد!",
+                title = "ماشینت از کار افتاد!",
                 reason = "ادامه می‌دهی؟",
                 videoLabel = "تماشای ویدئو و ادامه با ماشین تعمیرشده",
                 videoTag = "ادامه",

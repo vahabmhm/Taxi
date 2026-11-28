@@ -31,7 +31,7 @@ namespace EndlessCarChase.Levels
         Gauge goalGauge;
         Gauge timerGauge;
 
-        // Two chips under the goal gauge, like «منفجر شده ۷» and «مانده ۹»
+        // Two chips under the goal gauge, like «ازکارافتاده ۷» and «مانده ۹»
         Text doneChip;
         Text leftChip;
 
@@ -305,7 +305,7 @@ namespace EndlessCarChase.Levels
 
                         SetNumber(goalGauge.value, destroyed);
                         ECCRuntimeUI.SetText(goalGauge.subValue, "از " + ECCUIKit.PersianDigits(level.target));
-                        ECCRuntimeUI.SetText(doneChip, "منفجر " + ECCUIKit.PersianDigits(destroyed));
+                        ECCRuntimeUI.SetText(doneChip, "ازکارافتاده " + ECCUIKit.PersianDigits(destroyed));
                         ECCRuntimeUI.SetText(leftChip, "مانده " + ECCUIKit.PersianDigits(level.target - destroyed));
 
                         if (levelMode.CopsDestroyed > lastCops)
