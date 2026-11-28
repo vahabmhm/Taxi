@@ -7,7 +7,7 @@ namespace EndlessCarChase
 {
     /// <summary>
     /// The taxi HUD ( built in code, Persian, right to left ):
-    /// - the big brake button ( bottom right ) and the horn next to it
+    /// - the pedals on both sides of the steering wheel ( brake left, gas right ) and the horn in the bottom right corner
     /// - the guide arrow around the screen center, towards the next passenger or the destination
     /// - the ride card: the passengers on board, the distance to the destination, the hurry timer, the rating so far,
     ///   and the bar that fills while a passenger gets in
@@ -28,8 +28,20 @@ namespace EndlessCarChase
         Canvas canvas;
         RectTransform safe;
 
+        static readonly Color GasColor = new Color(0.2f, 0.66f, 0.3f);
+        static readonly Vector2 BrakePedalSize = new Vector2(108, 150);
+        static readonly Vector2 GasPedalSize = new Vector2(86, 172);
+
+        // Where the ride card and its hint stand when nothing pushes them up
+        const float RideCardY = 315;
+        const float RideHintY = 390;
+
         Image brakeFace;
         RectTransform brakeRoot;
+        Image gasFace;
+        RectTransform gasRoot;
+        RectTransform steeringWheel;
+        Vector4 placedFor = new Vector4(-1, -1, -1, -1);
         Image hornFace;
 
         RectTransform arrowBadge;
@@ -48,9 +60,18 @@ namespace EndlessCarChase
         readonly List<Text> boardRows = new List<Text>();
         readonly List<Image> boardDots = new List<Image>();
 
+        static readonly Color PoliceCalmColor = new Color(0.06f, 0.05f, 0.14f, 0.6f);
+        static readonly Color PoliceFinedColor = new Color(0.3f, 0.18f, 0.04f, 0.8f);
+        static readonly Color PoliceChasedColor = new Color(0.25f, 0.03f, 0.05f, 0.85f);
+        static readonly Color CleanColor = new Color(0.3f, 0.85f, 0.4f);
+
         RectTransform policePanel;
+        Image policeBack;
+        Text policeTitle;
+        int shownRecord = -1;
         readonly List<Image> stars = new List<Image>();
         Text fineText;
+        Image catchBack;
         Image catchFill;
 
         public static TaxiHUD Create(ECCGameController controller, TaxiSession session)
@@ -74,6 +95,10 @@ namespace EndlessCarChase
             TaxiSession.PickedUp += OnPickedUp;
             TaxiSession.VipAppeared += OnVip;
             TaxiPolice.ViolationCommitted += OnViolation;
+            TaxiPolice.Warned += OnWarned;
+            TaxiPolice.Ticketed += OnTicketed;
+            TaxiPolice.PullOverStarted += OnPullOverStarted;
+            TaxiPolice.PullOverDefied += OnPullOverDefied;
             TaxiPolice.Caught += OnCaught;
             TaxiPolice.Escaped += OnEscaped;
             TaxiPolice.StarsChanged += OnStarsChanged;
@@ -88,6 +113,10 @@ namespace EndlessCarChase
             TaxiSession.PickedUp -= OnPickedUp;
             TaxiSession.VipAppeared -= OnVip;
             TaxiPolice.ViolationCommitted -= OnViolation;
+            TaxiPolice.Warned -= OnWarned;
+            TaxiPolice.Ticketed -= OnTicketed;
+            TaxiPolice.PullOverStarted -= OnPullOverStarted;
+            TaxiPolice.PullOverDefied -= OnPullOverDefied;
             TaxiPolice.Caught -= OnCaught;
             TaxiPolice.Escaped -= OnEscaped;
             TaxiPolice.StarsChanged -= OnStarsChanged;
@@ -124,9 +153,47 @@ namespace EndlessCarChase
             BuildRideCard();
             BuildBoard();
             BuildPolice();
+            BuildTicket();
 
             // The ride request phone ( the shift )
             if (session.rules.rideRequests) TaxiRideRequestsUI.Create(safe, session);
+
+            PlacePedals(true);
+        }
+
+        /// <summary>
+        /// One pedal: a tall rounded plate with grip ridges and its name. It reports while it is held down
+        /// </summary>
+        RectTransform BuildPedal(string name, string label, Vector2 size, Color color, out Image face, System.Action<bool> onChanged)
+        {
+            Vector2 center = new Vector2(0.5f, 0.5f);
+
+            RectTransform root = ECCRuntimeUI.CreateRect(name, safe, center, Vector2.zero, size);
+
+            Image shade = ECCRuntimeUI.CreateImage("Shade", root, center, new Vector2(0, -8), size, Color.Lerp(color, Color.black, 0.6f));
+            shade.raycastTarget = false;
+            ECCCarTheme.Round(shade);
+
+            face = ECCRuntimeUI.CreateImage("Face", root, center, Vector2.zero, size, color);
+            ECCCarTheme.Round(face);
+
+            // The grip ridges of a metal pedal
+            for (int index = 0; index < 4; index++)
+            {
+                Image ridge = ECCRuntimeUI.CreateImage("Ridge" + index, root, center, new Vector2(0, size.y * 0.3f - index * size.y * 0.12f), new Vector2(size.x * 0.62f, 6), new Color(0, 0, 0, 0.22f));
+                ridge.raycastTarget = false;
+            }
+
+            Text text = ECCRuntimeUI.CreateText("Label", root, label, 32, center, new Vector2(0, -size.y * 0.3f), new Vector2(size.x, 44), Color.white);
+            text.raycastTarget = false;
+
+            Shadow shadow = text.gameObject.AddComponent<Shadow>();
+            shadow.effectDistance = new Vector2(0, -2);
+
+            TaxiHoldButton hold = face.gameObject.AddComponent<TaxiHoldButton>();
+            hold.onChanged = onChanged;
+
+            return root;
         }
 
         void BuildBrake()
@@ -134,30 +201,21 @@ namespace EndlessCarChase
             Vector2 bottomRight = new Vector2(1, 0);
             Vector2 center = new Vector2(0.5f, 0.5f);
 
-            const float size = 190;
-
-            brakeRoot = ECCRuntimeUI.CreateRect("Brake", safe, bottomRight, new Vector2(-140, 150), new Vector2(size, size));
-
-            ECCUIKit.CreateCircle("Shade", brakeRoot, center, new Vector2(0, -8), size, new Color(0.45f, 0.05f, 0.05f, 1));
-            brakeFace = ECCUIKit.CreateCircle("Face", brakeRoot, center, Vector2.zero, size, BrakeColor);
-
-            Image ring = ECCRuntimeUI.CreateImage("Ring", brakeRoot, center, Vector2.zero, new Vector2(size - 18, size - 18), new Color(1, 1, 1, 0.85f));
-            ring.sprite = ECCCarTheme.Icon("Icons/ring");
-            ring.raycastTarget = false;
-
-            Text label = ECCRuntimeUI.CreateText("Label", brakeRoot, "ترمز", 46, center, new Vector2(0, 4), new Vector2(size, 60), Color.white);
-            label.raycastTarget = false;
-
-            TaxiHoldButton hold = brakeFace.gameObject.AddComponent<TaxiHoldButton>();
-            hold.onChanged = pressed =>
+            // The brake pedal left of the steering wheel ( wider, as in a car ), the gas pedal right of it
+            brakeRoot = BuildPedal("BrakePedal", "ترمز", BrakePedalSize, BrakeColor, out brakeFace, pressed =>
             {
                 if (TaxiDriver.Instance) TaxiDriver.Instance.brakeButton = pressed;
-            };
+            });
 
-            // The horn
-            const float hornSize = 104;
+            gasRoot = BuildPedal("GasPedal", "گاز", GasPedalSize, GasColor, out gasFace, pressed =>
+            {
+                if (TaxiDriver.Instance) TaxiDriver.Instance.gasButton = pressed;
+            });
 
-            RectTransform horn = ECCRuntimeUI.CreateRect("Horn", safe, bottomRight, new Vector2(-330, 105), new Vector2(hornSize, hornSize));
+            // The horn, in the bottom right corner
+            const float hornSize = 88;
+
+            RectTransform horn = ECCRuntimeUI.CreateRect("Horn", safe, bottomRight, new Vector2(-62, 70), new Vector2(hornSize, hornSize));
 
             ECCUIKit.CreateCircle("Shade", horn, center, new Vector2(0, -6), hornSize, new Color(0.45f, 0.35f, 0.02f, 1));
             hornFace = ECCUIKit.CreateCircle("Face", horn, center, Vector2.zero, hornSize, TaxiColors.PlayerYellow);
@@ -170,6 +228,75 @@ namespace EndlessCarChase
             {
                 if (pressed && TaxiDriver.Instance) TaxiDriver.Instance.Honk();
             };
+        }
+
+        /// <summary>
+        /// Puts the pedals on both sides of the steering wheel ( it is on its own canvas, scaled to the screen height,
+        /// so its place on this canvas depends on the screen ), and the ride card above it. Only moves things when the
+        /// wheel moved on the screen
+        /// </summary>
+        void PlacePedals(bool force)
+        {
+            if (brakeRoot == null || gasRoot == null || canvas == null) return;
+
+            Vector2 wheelCenter;
+            float wheelRadius;
+
+            RectTransform wheel = SteeringWheelRect();
+
+            if (wheel && wheel.gameObject.activeInHierarchy)
+            {
+                Vector2 screenPoint = RectTransformUtility.WorldToScreenPoint(null, wheel.position);
+                float screenRadius = wheel.rect.width * 0.5f * Mathf.Abs(wheel.lossyScale.x);
+
+                Vector4 key = new Vector4(screenPoint.x, screenPoint.y, screenRadius, Screen.width + Screen.height * 10000f);
+
+                if (force == false && key == placedFor) return;
+
+                placedFor = key;
+
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(safe, screenPoint, null, out wheelCenter) == false) return;
+
+                wheelRadius = screenRadius / Mathf.Max(0.01f, Mathf.Abs(safe.lossyScale.x));
+            }
+            else
+            {
+                // No steering wheel on screen ( a keyboard ): the pedals stand at the bottom middle
+                if (force == false && placedFor == Vector4.zero) return;
+
+                placedFor = Vector4.zero;
+
+                wheelCenter = new Vector2(0, -safe.rect.height * 0.5f + 210);
+                wheelRadius = 110;
+            }
+
+            const float gap = 10;
+
+            float halfWidth = safe.rect.width * 0.5f;
+
+            float brakeX = Mathf.Max(-halfWidth + BrakePedalSize.x * 0.5f + 6, wheelCenter.x - wheelRadius - gap - BrakePedalSize.x * 0.5f);
+            float gasX = Mathf.Min(halfWidth - GasPedalSize.x * 0.5f - 6, wheelCenter.x + wheelRadius + gap + GasPedalSize.x * 0.5f);
+
+            brakeRoot.localPosition = new Vector3(brakeX, wheelCenter.y - 6, 0);
+            gasRoot.localPosition = new Vector3(gasX, wheelCenter.y + 4, 0);
+
+            // The ride card and its hint stay above the wheel and the pedals
+            float top = wheelCenter.y + Mathf.Max(wheelRadius, GasPedalSize.y * 0.5f + 4) + safe.rect.height * 0.5f;
+
+            if (rideCard) rideCard.anchoredPosition = new Vector2(rideCard.anchoredPosition.x, Mathf.Max(RideCardY, top + 70));
+            if (hintText) hintText.rectTransform.anchoredPosition = new Vector2(hintText.rectTransform.anchoredPosition.x, Mathf.Max(RideHintY, top + 145));
+        }
+
+        RectTransform SteeringWheelRect()
+        {
+            if (steeringWheel == null && gameController && gameController.steeringWheel)
+            {
+                Transform wheel = gameController.steeringWheel.transform.Find("Wheel");
+
+                steeringWheel = (wheel ? wheel : gameController.steeringWheel.transform) as RectTransform;
+            }
+
+            return steeringWheel;
         }
 
         void BuildArrow()
@@ -253,23 +380,35 @@ namespace EndlessCarChase
             Vector2 topRight = new Vector2(1, 1);
             Vector2 top = new Vector2(0.5f, 1);
 
-            policePanel = ECCRuntimeUI.CreateRect("Police", safe, topRight, new Vector2(-130, -235), new Vector2(230, 96));
+            // The wanted level, always on screen while driving: «سطح خلاف», five stars, what the police are doing,
+            // and a bar: red while they are catching the taxi, green while clean driving makes them give up
+            policePanel = ECCRuntimeUI.CreateRect("Police", safe, topRight, new Vector2(-130, -240), new Vector2(230, 116));
 
-            Image back = ECCRuntimeUI.CreateImage("Back", policePanel, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(230, 96), new Color(0.25f, 0.03f, 0.05f, 0.8f));
-            back.raycastTarget = false;
-            ECCCarTheme.Round(back);
+            policeBack = ECCRuntimeUI.CreateImage("Back", policePanel, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(230, 116), PoliceCalmColor);
+            policeBack.raycastTarget = false;
+            ECCCarTheme.Round(policeBack);
+
+            policeTitle = ECCRuntimeUI.CreateText("Title", policePanel, "سطح خلاف", 17, top, new Vector2(0, -15), new Vector2(224, 24), new Color(1, 1, 1, 0.75f));
+            policeTitle.raycastTarget = false;
 
             for (int index = 0; index < 5; index++)
             {
-                Image star = ECCCarTheme.CreateIcon("Star" + index, policePanel, "Icons/star", top, new Vector2((index - 2) * 38, -24), 32, StarOff);
+                // Right to left: the first star is the rightmost
+                Image star = ECCCarTheme.CreateIcon("Star" + index, policePanel, "Icons/star", top, new Vector2((2 - index) * 38, -43), 32, StarOff);
+                star.raycastTarget = false;
                 stars.Add(star);
             }
 
-            fineText = ECCRuntimeUI.CreateText("Fine", policePanel, string.Empty, 18, top, new Vector2(0, -58), new Vector2(224, 28), Color.white);
+            fineText = ECCRuntimeUI.CreateText("Status", policePanel, string.Empty, 17, top, new Vector2(0, -77), new Vector2(224, 26), Color.white);
+            fineText.raycastTarget = false;
 
-            Image catchBack = ECCRuntimeUI.CreateImage("CatchBar", policePanel, top, new Vector2(0, -84), new Vector2(200, 8), new Color(1, 1, 1, 0.15f));
-            catchFill = ECCRuntimeUI.CreateImage("Fill", catchBack.transform, new Vector2(0, 0.5f), Vector2.zero, new Vector2(200, 8), new Color(0.3f, 0.6f, 1));
-            catchFill.rectTransform.pivot = new Vector2(0, 0.5f);
+            catchBack = ECCRuntimeUI.CreateImage("Bar", policePanel, top, new Vector2(0, -102), new Vector2(200, 8), new Color(1, 1, 1, 0.15f));
+            catchBack.raycastTarget = false;
+
+            // Fills from the right ( Persian reading order )
+            catchFill = ECCRuntimeUI.CreateImage("Fill", catchBack.transform, new Vector2(1, 0.5f), Vector2.zero, new Vector2(200, 8), CleanColor);
+            catchFill.rectTransform.pivot = new Vector2(1, 0.5f);
+            catchFill.raycastTarget = false;
         }
 
         // ----- Updating -----
@@ -286,22 +425,29 @@ namespace EndlessCarChase
 
             TaxiDriver driver = TaxiDriver.Instance;
 
+            PlacePedals(false);
             UpdateBrake(driver);
             UpdateArrow(driver);
             UpdateRide(driver);
             UpdateBoard();
             UpdatePolice();
+            UpdateTicket();
         }
 
         void UpdateBrake(TaxiDriver driver)
         {
             bool braking = driver && driver.IsBraking;
+            bool gassing = driver && driver.IsGassing && braking == false;
 
-            brakeRoot.localScale = Vector3.one * (braking ? 0.92f : 1);
+            // A held pedal is pushed down ( squashed from the top ) and lighter
+            brakeRoot.localScale = braking ? new Vector3(0.96f, 0.88f, 1) : Vector3.one;
             brakeFace.color = braking ? Color.Lerp(BrakeColor, Color.white, 0.25f) : BrakeColor;
 
-            // The brake button pulses when the taxi is near a passenger's ring
-            bool near = driver && driver.IsBraking == false && NearRing(driver);
+            gasRoot.localScale = gassing ? new Vector3(0.96f, 0.88f, 1) : Vector3.one;
+            gasFace.color = gassing ? Color.Lerp(GasColor, Color.white, 0.25f) : GasColor;
+
+            // The brake pedal pulses near a destination ring ( the taxi stops for waiting passengers by itself )
+            bool near = driver && braking == false && (NearRing(driver) || (TaxiPolice.Instance && TaxiPolice.Instance.PullingOver));
 
             if (near) brakeRoot.localScale = Vector3.one * (1 + Mathf.Abs(Mathf.Sin(Time.time * 7)) * 0.08f);
 
@@ -323,14 +469,6 @@ namespace EndlessCarChase
         static bool NearRing(TaxiDriver driver)
         {
             Vector3 position = driver.car.transform.position;
-
-            if (driver.FreeSeats > 0)
-            {
-                foreach (TaxiPassenger passenger in TaxiPassenger.All)
-                {
-                    if (passenger && passenger.IsWaiting && passenger.Seats <= driver.FreeSeats && ECCRuntimeVisuals.FlatDistance(position, passenger.pickup.zone) < 14) return true;
-                }
-            }
 
             foreach (TaxiPassenger passenger in driver.riding)
             {
@@ -365,12 +503,12 @@ namespace EndlessCarChase
 
             arrowBadge.gameObject.SetActive(true);
 
-            Vector3 from = view.WorldToScreenPoint(driver.car.transform.position);
-            Vector3 to = view.WorldToScreenPoint(target);
+            // The chase camera turns with the car: the direction on the screen comes from the camera's heading
+            // ( a screen projection is wrong for a target behind the camera )
+            Vector3 offset = target - driver.car.transform.position;
+            offset.y = 0;
 
-            Vector2 direction = new Vector2(to.x - from.x, to.y - from.y);
-
-            if (to.z < 0) direction = -direction;
+            Vector2 direction = ECCCameraFraming.ScreenDirection(view, offset);
 
             if (direction.sqrMagnitude < 0.01f) direction = Vector2.up;
 
@@ -423,12 +561,11 @@ namespace EndlessCarChase
             {
                 rideCard.gameObject.SetActive(driver.IsBoarding || fill > 0);
 
-                ECCRuntimeUI.SetText(rideTitle, driver.IsBoarding ? "مسافر داره سوار می‌شه..." : "وایسا تا مسافر سوار بشه");
+                ECCRuntimeUI.SetText(rideTitle, driver.IsBoarding ? "مسافر داره سوار می‌شه..." : (driver.IsAutoStopping ? "تاکسی برای مسافر وایمیسه..." : "وایسا تا مسافر سوار بشه"));
                 ECCRuntimeUI.SetText(rideDetail, string.Empty);
 
                 if (inReach && inReach.Seats > driver.FreeSeats) hint = "این مسافرها جا نمی‌شن؛ ماشین بزرگ‌تر لازمه";
-                else if (inReach && driver.IsBraking == false && driver.car.CurrentSpeed > TaxiCab.StopSpeed) hint = "ترمز کن و توی دایره وایسا";
-                else if (inReach == null && driver.IsBraking && driver.car.CurrentSpeed < TaxiCab.StopSpeed && NearRing(driver)) hint = "داخل دایره‌ی رنگی وایسا";
+                else if (inReach && driver.IsAutoStopping == false && driver.IsBraking == false && driver.car.CurrentSpeed > TaxiCab.StopSpeed) hint = "ترمز کن و توی دایره وایسا";
 
                 ECCRuntimeUI.SetText(hintText, hint);
 
@@ -535,13 +672,23 @@ namespace EndlessCarChase
         {
             TaxiPolice police = TaxiPolice.Instance;
 
-            bool show = police && (police.Stars > 0 || police.PendingFine > 0);
+            // Modes without the police have no wanted level
+            policePanel.gameObject.SetActive(police);
 
-            policePanel.gameObject.SetActive(show);
-
-            if (show == false) return;
+            if (police == null) return;
 
             int lit = police.Stars;
+            bool wanted = lit > 0 || police.PendingFine > 0;
+
+            // The violations on the record, next to the title ( only rebuilt when the count changes )
+            if (police.RecordViolations != shownRecord)
+            {
+                shownRecord = police.RecordViolations;
+
+                ECCRuntimeUI.SetText(policeTitle, shownRecord > 0 ? "سطح خلاف · " + Digits(shownRecord) + " تخلف ثبت‌شده" : "سطح خلاف");
+            }
+
+            policeBack.color = lit > 0 ? PoliceChasedColor : (wanted ? PoliceFinedColor : PoliceCalmColor);
 
             // Cooling: the stars blink
             bool blink = police.IsCooling && Mathf.Repeat(Time.time * 3, 1) < 0.5f;
@@ -551,15 +698,48 @@ namespace EndlessCarChase
                 stars[index].color = index < lit && blink == false ? StarOn : StarOff;
             }
 
-            string text = "جریمه: " + Digits(police.PendingFine);
+            string text;
+            float bar = 0;
+            Color barColor = CleanColor;
 
-            if (police.IsCooling) text += "  ·  داری گم می‌شی";
-            else if (police.ChasingCops > 0) text += "  ·  پلیس دنبالته!";
+            if (police.PullingOver)
+            {
+                // A patrol asks the taxi to stop: the bar empties while the taxi keeps driving
+                text = police.WaitingForPatrol ? "وایسا تا پلیس برسه" : "پلیس: بزن کنار! ترمز کن";
+                bar = 1 - police.PullOverProgress;
+                barColor = Color.Lerp(new Color(1, 0.2f, 0.2f), new Color(0.25f, 0.5f, 1), Mathf.PingPong(Time.time * 3, 1));
+                wanted = true;
+            }
+            else if (wanted == false)
+            {
+                text = "رانندگی تمیز";
+            }
+            else if (police.CatchProgress > 0)
+            {
+                // Standing next to a police car: being caught
+                text = "پلیس داره می‌گیرتت!";
+                bar = police.CatchProgress;
+                barColor = Color.Lerp(new Color(1, 0.55f, 0.2f), new Color(1, 0.2f, 0.2f), Mathf.PingPong(Time.time * 4, 1));
+            }
+            else if (police.IsCooling)
+            {
+                text = police.ChasingCops > 0 ? "پلیس داره بی‌خیال می‌شه" : "داری گم می‌شی";
+                bar = 1;
+            }
+            else
+            {
+                // Driving clean: the bar fills up to the moment the police give up
+                int seconds = Mathf.CeilToInt(police.forgiveAfter - police.CleanTime);
+
+                text = "جریمه " + Digits(police.PendingFine) + " · " + Digits(Mathf.Max(1, seconds)) + " ثانیه بی‌خلاف";
+                bar = police.CleanProgress;
+            }
 
             ECCRuntimeUI.SetText(fineText, text);
 
-            catchFill.rectTransform.sizeDelta = new Vector2(200 * police.CatchProgress, 8);
-            catchFill.color = Color.Lerp(new Color(0.3f, 0.6f, 1), new Color(1, 0.2f, 0.2f), Mathf.PingPong(Time.time * 4, 1));
+            catchBack.gameObject.SetActive(wanted);
+            catchFill.rectTransform.sizeDelta = new Vector2(200 * bar, 8);
+            catchFill.color = barColor;
         }
 
         // ----- Messages -----
@@ -619,9 +799,178 @@ namespace EndlessCarChase
             ECCHintBanner.Show("Icons/crown", TaxiColors.Vip, "مسافر VIP منتظره!", "چهار برابر کرایه می‌ده؛ تاکسی‌های رقیب هم دنبالشن", 2.6f, ECCHintBanner.Kind.Urgent);
         }
 
+        /// <summary>
+        /// A fined violation: what it was and the fine, for a few seconds. A warning ( no fine ) has its own message
+        /// </summary>
         void OnViolation(TaxiViolation violation, int fine, int stars)
         {
-            ECCToast.Show(TaxiPolice.GetName(violation) + "!", ECCRuntimeUI.BadColor, "جریمه: " + Digits(fine) + " سکه", 1.6f);
+            if (fine <= 0 || violation == TaxiViolation.IgnoredPolice) return;
+
+            string detail = stars > 0 ? "هر تخلف دیگه پلیس رو جدی‌تر دنبالت می‌ندازه" : "تخلف بیشتر بکنی پلیس می‌افته دنبالت";
+
+            ECCHintBanner.Show("Icons/shield", ECCRuntimeUI.BadColor, TaxiPolice.GetName(violation) + " · جریمه " + Digits(fine) + " سکه", detail, 3, ECCHintBanner.Kind.Urgent);
+        }
+
+        /// <summary>
+        /// A violation nobody saw: a warning for a few seconds, no fine
+        /// </summary>
+        void OnWarned(TaxiViolation violation)
+        {
+            ECCHintBanner.Show("Icons/shield", new Color(1, 0.62f, 0.15f), "اخطار: " + TaxiPolice.GetName(violation), "این بار کسی ندید؛ اگه پلیس یا دوربین ببینه جریمه می‌شی و ممکنه پلیس دنبالت بیفته", 3.5f, ECCHintBanner.Kind.Minor);
+        }
+
+        void OnPullOverStarted(TaxiViolation violation)
+        {
+            ECCHintBanner.Show("Icons/shield", new Color(0.3f, 0.55f, 1), "پلیس: بزن کنار!", "پلیس دید: " + TaxiPolice.GetName(violation) + "؛ ترمز کن و وایسا، وگرنه دنبالت می‌افته", 3, ECCHintBanner.Kind.Urgent);
+        }
+
+        void OnPullOverDefied(int stars)
+        {
+            ECCHintBanner.Show("Icons/star", ECCRuntimeUI.BadColor, "به دستور پلیس توقف نکردی!", "یک ستاره‌ی خلاف دیگه؛ پلیس دنبالته", 2.6f, ECCHintBanner.Kind.Urgent);
+        }
+
+        // ----- The fine ticket -----
+
+        static readonly Color TicketPaper = new Color(1, 0.97f, 0.88f, 1);
+        static readonly Color TicketRed = new Color(0.8f, 0.12f, 0.12f, 1);
+        static readonly Color TicketInk = new Color(0.2f, 0.16f, 0.12f, 1);
+
+        const float TicketShow = 0.28f;
+        const float TicketStamp = 0.45f;
+        const float TicketHold = 2.8f;
+        const float TicketFade = 0.4f;
+
+        RectTransform ticket;
+        CanvasGroup ticketGroup;
+        RectTransform ticketStamp;
+        Image ticketFlash;
+        Text ticketReason;
+        Text ticketWitness;
+        Text ticketAmount;
+        Text ticketStampText;
+        float ticketTime = -1;
+
+        /// <summary>
+        /// The fine ticket: a paper card that drops in under the police panel, with a red band «برگ جریمه», what it
+        /// was for, who saw it, the coins paid, and a red stamp «پرداخت شد» that slams down on it. The screen edges
+        /// flash red. Built once, hidden until a fine
+        /// </summary>
+        void BuildTicket()
+        {
+            Vector2 center = new Vector2(0.5f, 0.5f);
+            Vector2 top = new Vector2(0.5f, 1);
+
+            ticketFlash = ECCRuntimeUI.CreateImage("FineFlash", safe, center, Vector2.zero, new Vector2(4000, 4000), new Color(0.9f, 0.05f, 0.05f, 0));
+            ticketFlash.raycastTarget = false;
+
+            ticket = ECCRuntimeUI.CreateRect("FineTicket", safe, top, new Vector2(0, -440), new Vector2(380, 214));
+            ticketGroup = ticket.gameObject.AddComponent<CanvasGroup>();
+            ticketGroup.blocksRaycasts = false;
+            ticketGroup.interactable = false;
+
+            Image shade = ECCRuntimeUI.CreateImage("Shade", ticket, center, new Vector2(0, -6), new Vector2(380, 214), new Color(0, 0, 0, 0.35f));
+            shade.raycastTarget = false;
+            ECCCarTheme.Round(shade);
+
+            Image paper = ECCRuntimeUI.CreateImage("Paper", ticket, center, Vector2.zero, new Vector2(380, 214), TicketPaper);
+            paper.raycastTarget = false;
+            ECCCarTheme.Round(paper);
+
+            Image band = ECCRuntimeUI.CreateImage("Band", ticket, top, new Vector2(0, -26), new Vector2(380, 52), TicketRed);
+            band.raycastTarget = false;
+            ECCCarTheme.Round(band);
+
+            Text title = ECCRuntimeUI.CreateText("Title", band.transform, "برگ جریمه", 26, center, new Vector2(0, 0), new Vector2(300, 44), Color.white);
+            title.raycastTarget = false;
+
+            Image badge = ECCCarTheme.CreateIcon("Badge", band.transform, "Icons/shield", new Vector2(1, 0.5f), new Vector2(-34, 0), 34, Color.white);
+            badge.raycastTarget = false;
+
+            ticketReason = ECCRuntimeUI.CreateText("Reason", ticket, string.Empty, 22, top, new Vector2(0, -78), new Vector2(360, 34), TicketInk);
+            ticketReason.raycastTarget = false;
+
+            ticketWitness = ECCRuntimeUI.CreateText("Witness", ticket, string.Empty, 16, top, new Vector2(0, -108), new Vector2(360, 24), new Color(0.45f, 0.4f, 0.35f, 1));
+            ticketWitness.raycastTarget = false;
+
+            // The coins paid, on the right ( where Persian reading starts ), with the coin icon
+            ticketAmount = ECCRuntimeUI.CreateText("Amount", ticket, string.Empty, 28, top, new Vector2(40, -160), new Vector2(200, 44), TicketRed);
+            ticketAmount.raycastTarget = false;
+
+            Image coin = ECCUIKit.CreateCoinIcon("Coin", ticket, top, new Vector2(150, -160), 36);
+            coin.raycastTarget = false;
+
+            Image stamp = ECCRuntimeUI.CreateImage("Stamp", ticket, top, new Vector2(-112, -160), new Vector2(130, 46), new Color(TicketRed.r, TicketRed.g, TicketRed.b, 0.9f));
+            stamp.raycastTarget = false;
+            ECCCarTheme.Round(stamp);
+
+            ticketStamp = stamp.rectTransform;
+            ticketStamp.localEulerAngles = Vector3.forward * -12;
+
+            ticketStampText = ECCRuntimeUI.CreateText("Text", stamp.transform, "پرداخت شد", 22, center, Vector2.zero, new Vector2(126, 42), Color.white);
+            ticketStampText.raycastTarget = false;
+
+            ticket.gameObject.SetActive(false);
+        }
+
+        void OnTicketed(string reason, int paid, bool camera)
+        {
+            if (ticket == null) return;
+
+            ECCRuntimeUI.SetText(ticketReason, reason);
+            ECCRuntimeUI.SetText(ticketWitness, camera ? "ثبت با دوربین شهری" : "ثبت توسط پلیس");
+            ECCRuntimeUI.SetText(ticketAmount, paid > 0 ? Digits(paid) + " سکه" : "سکه نداشتی");
+            ECCRuntimeUI.SetText(ticketStampText, paid > 0 ? "پرداخت شد" : "ثبت شد");
+
+            ticketTime = 0;
+            ticket.gameObject.SetActive(true);
+            ticket.SetAsLastSibling();
+
+            UpdateTicket();
+        }
+
+        /// <summary>
+        /// The ticket drops in with a little overshoot, the stamp slams down from big, it stays, then fades
+        /// </summary>
+        void UpdateTicket()
+        {
+            if (ticket == null || ticketTime < 0) return;
+
+            ticketTime += Time.deltaTime;
+
+            float time = ticketTime;
+            float end = TicketHold + TicketFade;
+
+            if (time >= end)
+            {
+                ticketTime = -1;
+                ticket.gameObject.SetActive(false);
+                ticketFlash.color = new Color(ticketFlash.color.r, ticketFlash.color.g, ticketFlash.color.b, 0);
+
+                return;
+            }
+
+            // Drop in: from above and small, a little too big, then its size
+            float show = Mathf.Clamp01(time / TicketShow);
+            float overshoot = show < 1 ? Mathf.Sin(show * Mathf.PI * 0.5f) * 1.08f : 1;
+            float scale = show < 1 ? Mathf.Lerp(0.6f, 1, overshoot) : Mathf.Lerp(1.04f, 1, Mathf.Clamp01((time - TicketShow) / 0.12f));
+
+            ticket.localScale = Vector3.one * scale;
+            ticket.anchoredPosition = new Vector2(0, -440 + (1 - show) * 60);
+
+            ticketGroup.alpha = time > TicketHold ? 1 - (time - TicketHold) / TicketFade : Mathf.Clamp01(show * 2);
+
+            // The stamp slams down
+            float stampTime = Mathf.Clamp01((time - TicketStamp) / 0.14f);
+
+            ticketStamp.gameObject.SetActive(time >= TicketStamp);
+            ticketStamp.localScale = Vector3.one * Mathf.Lerp(2.4f, 1, stampTime);
+
+            // A red flash at the start, and a smaller one when the stamp lands
+            float flash = Mathf.Max(0, 0.22f * (1 - time / 0.35f));
+
+            if (time >= TicketStamp) flash = Mathf.Max(flash, 0.12f * (1 - (time - TicketStamp) / 0.3f));
+
+            ticketFlash.color = new Color(ticketFlash.color.r, ticketFlash.color.g, ticketFlash.color.b, Mathf.Clamp01(flash));
         }
 
         void OnStarsChanged(int stars)
@@ -636,7 +985,7 @@ namespace EndlessCarChase
 
             switch (stars)
             {
-                case 1: detail = "یک ماشین پلیس دنبالته؛ ازش دور شو یا وایسا جریمه‌ت رو بده"; break;
+                case 1: detail = "یک ماشین پلیس دنبالته؛ بی‌خلاف برون تا بی‌خیال بشه"; break;
                 case 2: detail = "دو ماشین پلیس دنبالتن"; break;
                 case 3: detail = "سه ماشین پلیس و میخ روی جاده!"; break;
                 case 4: detail = "پلیس‌های بیشتر و راه‌بند!"; break;

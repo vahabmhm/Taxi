@@ -91,16 +91,33 @@ public static partial class T {
   }
 
   static void TestTaxiPoliceStars(){
-    float[] t = {15,45,90,150,230};
-    Check(TaxiPolice.StarsFor(0,t)==0 && TaxiPolice.StarsFor(14,t)==0 && TaxiPolice.StarsFor(15,t)==1 && TaxiPolice.StarsFor(100,t)==3 && TaxiPolice.StarsFor(999,t)==5, "heat to stars");
+    float[] t = {25,60,110,170,250};
+    Check(TaxiPolice.StarsFor(0,t)==0 && TaxiPolice.StarsFor(24,t)==0 && TaxiPolice.StarsFor(25,t)==1 && TaxiPolice.StarsFor(120,t)==3 && TaxiPolice.StarsFor(999,t)==5, "heat to stars");
     int fine; float heat, prevHeat=0; int prevFine=0;
-    TaxiPolice.GetPenalty(TaxiViolation.RedLight, out fine, out heat);
-    Check(TaxiPolice.StarsFor(heat,t)==1, "one red light: one police car");
+    float red, crash; int f2;
+    TaxiPolice.GetPenalty(TaxiViolation.RedLight, out fine, out red);
+    Check(fine > 0 && TaxiPolice.StarsFor(red,t)==0, "one red light alone: only a fine, no chase");
+    TaxiPolice.GetPenalty(TaxiViolation.TrafficCrash, out f2, out crash);
+    Check(TaxiPolice.StarsFor(red+crash,t)==1, "a red light and a crash: one police car");
+    Check(TaxiPolice.StarsFor(red+crash+red,t)==1, "two red lights and a crash: still one star");
     TaxiPolice.GetPenalty(TaxiViolation.WrongWay, out prevFine, out prevHeat);
     TaxiPolice.GetPenalty(TaxiViolation.RamPolice, out fine, out heat);
     Check(heat > prevHeat && fine > prevFine, "attacking the police is worse than the wrong lane");
-    Check(TaxiPolice.StarsFor(30+35+30, t)==3, "a red light, a crash and another red light: three stars");
+    Check(TaxiPolice.StarsFor(heat,t)==1, "ramming a police car: chased right away");
     Check(Enum.GetValues(typeof(TaxiViolation)).Cast<TaxiViolation>().All(v=>!string.IsNullOrEmpty(TaxiPolice.GetName(v))), "every violation has a Persian name");
+    Check(Enum.GetValues(typeof(TaxiViolation)).Cast<TaxiViolation>().Select(v=>TaxiPolice.GetName(v)).Distinct().Count()==Enum.GetValues(typeof(TaxiViolation)).Length, "every violation has its own name");
+    float speed, walk, block; int f3;
+    TaxiPolice.GetPenalty(TaxiViolation.Speeding, out f3, out speed); TaxiPolice.GetPenalty(TaxiViolation.Sidewalk, out f3, out walk); TaxiPolice.GetPenalty(TaxiViolation.BlockCrossroad, out f3, out block);
+    Check(speed>0 && walk>0 && block>0 && TaxiPolice.StarsFor(Mathf.Max(speed,Mathf.Max(walk,block)),t)==0, "speeding, the sidewalk, a blocked crossroad: small violations, alone no chase");
+    Check(TaxiPolice.NeedsWitness(TaxiViolation.RedLight) && TaxiPolice.NeedsWitness(TaxiViolation.Speeding) && !TaxiPolice.NeedsWitness(TaxiViolation.RamPolice) && !TaxiPolice.NeedsWitness(TaxiViolation.WreckPolice) && !TaxiPolice.NeedsWitness(TaxiViolation.IgnoredPolice), "small violations count only when seen, attacks on the police always");
+    Check(TaxiPolice.StarsFor(TaxiPolice.HeatForOneMoreStar(0,t),t)==1 && TaxiPolice.StarsFor(TaxiPolice.HeatForOneMoreStar(70,t),t)==3 && TaxiPolice.StarsFor(TaxiPolice.HeatForOneMoreStar(300,t),t)==5, "not stopping for the police: one wanted star more ( at most 5 )");
+    int cams=0; for(int x=-30;x<30;x++) for(int z=-30;z<30;z++) if (TaxiTrafficCameras.HasCamera(new Vector2Int(x,z),3)) cams++;
+    Check(cams>3600/3*0.7f && cams<3600/3*1.3f && TaxiTrafficCameras.HasCamera(new Vector2Int(4,-7),3)==TaxiTrafficCameras.HasCamera(new Vector2Int(4,-7),3), "about one crossroad in three has a traffic camera, always the same ones ("+cams+"/3600)");
+    int ignoreFine; float ignoreHeat; TaxiPolice.GetPenalty(TaxiViolation.IgnoredPolice, out ignoreFine, out ignoreHeat);
+    Check(ignoreFine>0, "not stopping for the police has a fine");
+    Check(Mathf.Approximately(TaxiPolice.RepeatHeat(20,0,0.25f,1),20) && Mathf.Approximately(TaxiPolice.RepeatHeat(20,2,0.25f,1),30) && Mathf.Approximately(TaxiPolice.RepeatHeat(20,9,0.25f,1),40), "repeat offenders heat up more, at most double");
+    Check(TaxiPolice.StarsFor(TaxiPolice.RepeatHeat(red,1,0.25f,1)+red,t)==1, "two fined red lights: a police car comes");
+    Check(TaxiPolice.SidewalkFrom > TaxiCity.LaneOffset+1 && TaxiPolice.SidewalkFrom < TaxiCity.SidewalkOffset, "the sidewalk is beyond the lanes, before the passengers");
   }
 
   static void TestTaxiSeats(){

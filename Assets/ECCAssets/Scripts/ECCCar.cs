@@ -146,19 +146,25 @@ namespace EndlessCarChase
         // A stationary car doesn't move or chase ( used by roadblocks )
         internal bool isStationary = false;
 
-        [Tooltip("Taxi: the part of the speed the car drives with right now ( 1 full speed, 0 stopped ). The player's brake and the AI taxis lower it")]
+        [Tooltip("Taxi: the part of the speed the car drives with right now ( 1 cruising speed, 0 stopped ). The player's brake and the AI taxis lower it, the player's gas pedal raises it up to MaxThrottle")]
         public float throttle = 1;
+
+        // Taxi: the most throttle there is ( the player's gas pedal: 20% over the cruising speed )
+        public const float MaxThrottle = 1.2f;
 
         // Taxi: when set, an AI car drives towards this point instead of chasing the player ( the rival taxis follow
         // their route with it, police cars that gave up the chase drive away with it )
         public System.Func<Vector3> aiTarget;
+
+        // Taxi: a police patrol that only drives by never hurts the cars it touches ( the taxi can still ram it )
+        internal bool harmless;
 
         /// <summary>
         /// The speed the car really moves with ( its speed times the throttle )
         /// </summary>
         public float CurrentSpeed
         {
-            get { return speed * Mathf.Clamp01(throttle); }
+            get { return speed * Mathf.Clamp(throttle, 0, MaxThrottle); }
         }
 
         /// <summary>
@@ -649,15 +655,21 @@ namespace EndlessCarChase
 
             if (otherCar == null || otherCar == this) return;
 
-            // Wrecks that are flipping over don't block or hit anymore
-            if (health <= 0 || otherCar.health <= 0) return;
+            // A broken-down car doesn't hit anymore, but it stays solid: a running car is pushed out of it
+            if (health <= 0) return;
+
+            if (otherCar.health <= 0)
+            {
+                SeparateFrom(otherCar);
+                return;
+            }
 
             // Cars are solid: push this car out of the other one instead of driving through it
             SeparateFrom(otherCar);
 
             // Each car hits the other once per cooldown, so both feel the crash
             // ( taxi: a car that is almost standing still only bumps, it doesn't hurt )
-            if (attackCooldown <= 0 && CurrentSpeed > 2.5f)
+            if (attackCooldown <= 0 && CurrentSpeed > 2.5f && harmless == false)
             {
                 attackCooldown = hurtDelay;
 
@@ -711,7 +723,7 @@ namespace EndlessCarChase
 
         /// <summary>
         /// This car was rammed by another car. Based on how hard the striker hits ( its damage, weight and speed into this car )
-        /// this car shakes, gets knocked away and spun, or explodes when its health runs out
+        /// this car shakes, gets knocked away and spun, or breaks down when its health runs out ( nothing explodes )
         /// </summary>
         public void TakeImpact(ECCCar striker)
         {
@@ -759,7 +771,7 @@ namespace EndlessCarChase
                 knockVelocity = away * striker.impactPush * 0.3f * weightRatio;
             }
 
-            // Damage the car. If its health runs out, it explodes
+            // Damage the car. If its health runs out, it breaks down
             ChangeHealth(-hitDamage);
 
             // If the car survived, create the hit effect
@@ -807,7 +819,7 @@ namespace EndlessCarChase
             if (carAnimator) carAnimator.Play(stateName);
         }
 
-        [Tooltip("Seconds between the player car's explosion and the continue offer or the loss screen")]
+        [Tooltip("Seconds between the player car breaking down and the continue offer or the loss screen")]
         public float wreckDelay = 2;
 
         bool wrecking = false;
@@ -815,8 +827,9 @@ namespace EndlessCarChase
         bool stationaryBeforeWreck = false;
 
         /// <summary>
-        /// The player car was wrecked: it explodes right away ( the wreck is hidden and stops, with a short slow motion ),
-        /// then after wreckDelay seconds the continue offer is shown if there is one, otherwise the run ends
+        /// The player car was wrecked: it breaks down right away ( it stops, dark and dented, with a short slow motion;
+        /// nothing explodes ), then after wreckDelay seconds the continue offer is shown if there is one, otherwise
+        /// the run ends
         /// </summary>
         IEnumerator WreckRoutine()
         {
@@ -826,9 +839,7 @@ namespace EndlessCarChase
             exploded = true;
             stationaryBeforeWreck = isStationary;
 
-            if (deathEffect) Instantiate(deathEffect, transform.position, transform.rotation);
-
-            SetWreckVisible(false);
+            ShowBrokenDown(true);
             isStationary = true;
 
             Time.timeScale = 0.5f;
@@ -859,18 +870,86 @@ namespace EndlessCarChase
             exploded = false;
             isStationary = stationaryBeforeWreck;
 
-            SetWreckVisible(true);
+            ShowBrokenDown(false);
         }
 
-        void SetWreckVisible(bool visible)
+        const string ColorId = "_Color";
+        static readonly Color BrokenTint = new Color(0.34f, 0.32f, 0.31f, 1);
+
+        MaterialPropertyBlock brokenBlock;
+        bool showsBroken;
+
+        /// <summary>
+        /// A broken-down car: darker ( burnt-looking, with the hit effect ) and a little squashed. Nothing explodes.
+        /// A revive shows it as before
+        /// </summary>
+        void ShowBrokenDown(bool broken)
         {
+            if (broken == showsBroken) return;
+
+            showsBroken = broken;
+
+            if (broken && hitEffect) Instantiate(hitEffect, transform.position, transform.rotation);
+
+            // No hurt flash left on
+            if (hurtFlashMaterials != null)
+            {
+                foreach (Material part in hurtFlashMaterials) part.SetColor("_EmissionColor", Color.black);
+            }
+
+            if (brokenBlock == null) brokenBlock = new MaterialPropertyBlock();
+
             foreach (Renderer part in GetComponentsInChildren<Renderer>(true))
             {
                 // Particles ( dust ) keep their own state
                 if (part is ParticleSystemRenderer) continue;
 
-                part.enabled = visible;
+                if (broken == false)
+                {
+                    part.SetPropertyBlock(null);
+                    continue;
+                }
+
+                Material material = part.sharedMaterial;
+                Color color = material && material.HasProperty(ColorId) ? material.GetColor(ColorId) : Color.white;
+
+                brokenBlock.Clear();
+                brokenBlock.SetColor(ColorId, new Color(color.r * BrokenTint.r, color.g * BrokenTint.g, color.b * BrokenTint.b, color.a));
+
+                part.SetPropertyBlock(brokenBlock);
             }
+
+            if (chassis) chassis.localScale = broken ? Vector3.Scale(chassis.localScale, new Vector3(0.97f, 0.9f, 0.96f)) : new Vector3(chassis.localScale.x / 0.97f, chassis.localScale.y / 0.9f, chassis.localScale.z / 0.96f);
+        }
+
+        /// <summary>
+        /// A broken-down police or rival car stays where it stopped for a moment, then is taken away once it's out of
+        /// view ( or after a while )
+        /// </summary>
+        IEnumerator BreakDownRoutine()
+        {
+            isStationary = true;
+            knockVelocity *= 0.5f;
+
+            ShowBrokenDown(true);
+
+            float time = 0;
+
+            while (true)
+            {
+                yield return null;
+
+                time += Time.deltaTime;
+
+                Camera view = Camera.main;
+
+                if (time > 12 || (time > 2.5f && (view == null || ECCRuntimeVisuals.IsInView(view, thisTransform.position) == false))) break;
+
+                // The last slide and spin of the hit still play out
+                UpdateImpactMotion();
+            }
+
+            Destroy(gameObject);
         }
 
         public void ChangeHealth(float changeValue)
@@ -902,24 +981,25 @@ namespace EndlessCarChase
             // touch, and restarting the animation each time makes the picture jump
             if (changeValue < 0 && gameController.playerObject == this)
             {
-                Transform cameraHolder = Camera.main ? Camera.main.transform.parent : null;
+                // The holder ( it plays the shake ); the chase camera sits on a turning pivot inside it
+                Transform cameraHolder = gameController.cameraHolder ? gameController.cameraHolder : (Camera.main ? Camera.main.transform.parent : null);
                 Animation shake = cameraHolder ? cameraHolder.GetComponent<Animation>() : null;
 
                 if (shake && shake.isPlaying == false) shake.Play();
             }
 
-            // If health reaches 0, the car dies
+            // If health reaches 0, the car breaks down ( it stops; nothing explodes )
             if (health <= 0)
             {
                 if (gameController.playerObject && gameController.playerObject != this)
                 {
-                    DelayedDie();
+                    StartCoroutine(BreakDownRoutine());
 
                     if (CarDestroyed != null) CarDestroyed(this);
                 }
                 else if (IsPlayer && gameController.gameStarted)
                 {
-                    // The car explodes first; the continue offer or the loss screen comes a moment later ( see WreckRoutine )
+                    // The car breaks down first; the continue offer or the loss screen comes a moment later ( see WreckRoutine )
                     StartCoroutine(WreckRoutine());
                 }
                 else
@@ -951,7 +1031,7 @@ namespace EndlessCarChase
         {
             bool isPlayer = IsPlayer;
 
-            // After WreckRoutine the explosion was already shown: the loss screen comes right away
+            // After WreckRoutine the breakdown was already shown: the loss screen comes right away
             bool alreadyExploded = exploded;
 
             if (alreadyExploded) Destroy(gameObject);
@@ -973,8 +1053,7 @@ namespace EndlessCarChase
 
         public void Die()
         {
-            // Create a death effect at the position of the player
-            if (deathEffect) Instantiate(deathEffect, transform.position, transform.rotation);
+            // No explosion any more: the car is only removed ( a broken-down car was already shown by ShowBrokenDown )
 
             // Remove the player from the game
             Destroy(gameObject);

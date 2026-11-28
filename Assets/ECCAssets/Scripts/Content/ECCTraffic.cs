@@ -7,8 +7,9 @@ namespace EndlessCarChase
     /// Ordinary traffic ( Kenney Car Kit cars, CC0 ): civilian cars that drive by during the chase.
     /// - in the city they drive in the right lane of a street, straight on; on the open ground in straight lines
     /// - they appear out of view, ahead of or beside the player, and are removed when far away
-    /// - crashing into one hurts the car that hit it ( the player or a police car ) and the traffic car explodes,
-    ///   so they are obstacles to dodge, and a way to shake off the police
+    /// - crashing into one hurts the car that hit it ( the player or a police car ). A police car blows the traffic
+    ///   car up ( a way to shake off the police ); the player's car only throws it aside, spun and damaged, and it
+    ///   drives back into its lane slower
     /// Added to the game controller when the chase starts.
     /// </summary>
     public class ECCTraffic : MonoBehaviour
@@ -51,11 +52,36 @@ namespace EndlessCarChase
         class TrafficCar
         {
             public Transform transform;
+            public Transform body;
             public float speed;
             public float cruiseSpeed;
             public float radius;
             public float honkTime;
+
+            // The way it drives, and ( in a street or on the highway ) where its lane is across that way
+            public Vector3 laneForward;
+            public float laneSide;
+            public bool hasLane;
+
+            // Hit by the player: thrown aside and spun, then it drives back into its lane, damaged and slower
+            public Vector3 knockVelocity;
+            public float spinVelocity;
+            public float hitCooldown;
+            public bool damaged;
         }
+
+        [Header("Hit by the player")]
+        [Tooltip("How far a hit from the player throws a traffic car ( added to the player's speed )")]
+        public float hitPush = 5;
+
+        [Tooltip("How fast a hit spins the traffic car ( degrees per second )")]
+        public Vector2 hitSpin = new Vector2(220, 380);
+
+        [Tooltip("A damaged traffic car drives with this part of its speed")]
+        public float damagedSpeed = 0.6f;
+
+        [Tooltip("How much of the player's speed is left after crashing into a traffic car")]
+        public float playerSlowdown = 0.45f;
 
         [Header("Taxi")]
         [Tooltip("How quickly the traffic slows down for a red light or a car ahead")]
@@ -134,6 +160,20 @@ namespace EndlessCarChase
                 if (car.transform == null)
                 {
                     cars.RemoveAt(index);
+                    continue;
+                }
+
+                car.hitCooldown -= Time.deltaTime;
+
+                // Thrown aside by a hit: no driving until it slid and spun out, then it steers back into its lane
+                if (UpdateHit(car))
+                {
+                    if (gameController.playerObject && ECCRuntimeVisuals.FlatDistance(car.transform.position, player) > removeDistance)
+                    {
+                        Destroy(car.transform.gameObject);
+                        cars.RemoveAt(index);
+                    }
+
                     continue;
                 }
 
@@ -246,17 +286,16 @@ namespace EndlessCarChase
 
                     if (ECCRuntimeVisuals.FlatDistance(traffic.transform.position, car.transform.position) > reach) continue;
 
-                    // A slow car only bumps it: both are pushed apart, nothing breaks
-                    if (car.CurrentSpeed < softBumpSpeed)
+                    // A slow car only bumps it: both are pushed apart, nothing breaks. So does a car right after a
+                    // hit, while the two cars are still apart from each other
+                    if (car.CurrentSpeed < softBumpSpeed || traffic.hitCooldown > 0)
                     {
                         Bump(traffic, car, reach);
                         continue;
                     }
 
-                    Crash(traffic, car);
-                    cars.RemoveAt(index);
-
-                    break;
+                    // Nothing explodes: the traffic car is thrown aside and damaged ( by the player and by the police )
+                    Hit(traffic, car, reach);
                 }
             }
         }
@@ -280,21 +319,138 @@ namespace EndlessCarChase
             if (overlap > 0) car.transform.position += away.normalized * overlap;
         }
 
-        void Crash(TrafficCar traffic, ECCCar car)
+        /// <summary>
+        /// A car crashed into a traffic car: the traffic car only gets knocked away and spun, dented and darker, and
+        /// drives on slower afterwards. For the player it's a crash ( damage, the police ); a police car loses more
+        /// health ( running them into the traffic is a way to escape ) and may break down
+        /// </summary>
+        void Hit(TrafficCar traffic, ECCCar car, float reach)
         {
-            if (car.IsPlayer && PlayerCrashed != null) PlayerCrashed(car);
+            traffic.hitCooldown = 1;
 
-            Vector3 position = traffic.transform.position;
+            Vector3 away = traffic.transform.position - car.transform.position;
+            away.y = 0;
+            away = away.sqrMagnitude > 0.0001f ? away.normalized : car.transform.forward;
 
-            // The traffic car explodes, with the explosion of the car that hit it
-            if (car.deathEffect) Instantiate(car.deathEffect, position, traffic.transform.rotation);
+            // Thrown away from the player, harder the faster the player drove
+            traffic.knockVelocity = away * (hitPush + car.CurrentSpeed * 0.8f);
 
-            Destroy(traffic.transform.gameObject);
+            // Spun to the side it was hit from
+            float side = Vector3.Dot(traffic.transform.right, -away) >= 0 ? 1 : -1;
+            traffic.spinVelocity = side * Random.Range(hitSpin.x, hitSpin.y);
+            traffic.speed = 0;
 
-            if (car.IsPlayer && car.invulnerableTime <= 0) ECCRunMessages.Crash();
+            Damage(traffic);
 
-            // The police lose more: running them into the traffic is a way to escape
-            car.ChangeHealth(-crashDamage * (car.IsPlayer ? 1 : 2));
+            if (car.hitEffect) Instantiate(car.hitEffect, Vector3.Lerp(car.transform.position, traffic.transform.position, 0.5f), car.transform.rotation);
+
+            // Both cars come apart, and the player loses speed
+            Bump(traffic, car, reach);
+
+            if (car.IsPlayer) car.throttle *= playerSlowdown;
+
+            if (car.IsPlayer == false)
+            {
+                car.ChangeHealth(-crashDamage * 2);
+                return;
+            }
+
+            if (PlayerCrashed != null) PlayerCrashed(car);
+
+            if (car.invulnerableTime <= 0) ECCRunMessages.Crash();
+
+            car.ChangeHealth(-crashDamage);
+        }
+
+        /// <summary>
+        /// A damaged traffic car: dented ( a little squashed and tilted ), darker, and slower from now on
+        /// </summary>
+        void Damage(TrafficCar traffic)
+        {
+            if (traffic.damaged) return;
+
+            traffic.damaged = true;
+            traffic.cruiseSpeed *= damagedSpeed;
+
+            if (traffic.body)
+            {
+                traffic.body.localScale = Vector3.Scale(traffic.body.localScale, new Vector3(0.97f, 0.9f, 0.95f));
+                traffic.body.localRotation = Quaternion.Euler(Random.Range(-3f, 3f), 0, Random.Range(-5f, 5f)) * traffic.body.localRotation;
+
+                foreach (Renderer renderer in traffic.body.GetComponentsInChildren<Renderer>())
+                {
+                    Material[] shared = new Material[renderer.sharedMaterials.Length];
+
+                    for (int index = 0; index < shared.Length; index++) shared[index] = DamagedMaterial;
+
+                    renderer.sharedMaterials = shared;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Plays out a hit ( the slide and the spin ), then turns the car back to its way and pulls it into its lane.
+        /// True while it can't drive normally yet
+        /// </summary>
+        bool UpdateHit(TrafficCar car)
+        {
+            bool thrown = car.knockVelocity.sqrMagnitude > 0.01f || Mathf.Abs(car.spinVelocity) > 1;
+
+            if (thrown)
+            {
+                car.transform.position += car.knockVelocity * Time.deltaTime;
+                car.knockVelocity = Vector3.MoveTowards(car.knockVelocity, Vector3.zero, 14 * Time.deltaTime);
+
+                car.transform.Rotate(Vector3.up * car.spinVelocity * Time.deltaTime, Space.World);
+                car.spinVelocity = Mathf.MoveTowards(car.spinVelocity, 0, 500 * Time.deltaTime);
+
+                return true;
+            }
+
+            if (car.damaged == false || car.laneForward == Vector3.zero) return false;
+
+            bool aligned = Vector3.Angle(car.transform.forward, car.laneForward) < 1;
+
+            if (aligned == false) car.transform.rotation = Quaternion.RotateTowards(car.transform.rotation, Quaternion.LookRotation(car.laneForward), 140 * Time.deltaTime);
+
+            bool inLane = true;
+
+            if (car.hasLane)
+            {
+                Vector3 right = new Vector3(car.laneForward.z, 0, -car.laneForward.x);
+
+                float side = Vector3.Dot(car.transform.position, right);
+                float target = Mathf.MoveTowards(side, car.laneSide, 3 * Time.deltaTime);
+
+                car.transform.position += right * (target - side);
+
+                inLane = Mathf.Abs(target - car.laneSide) < 0.05f;
+            }
+
+            // Back in its lane, facing its way: it drives on normally ( slower, being damaged )
+            if (aligned && inLane) return false;
+
+            // Creeping back into the lane
+            car.speed = Mathf.MoveTowards(car.speed, car.cruiseSpeed * 0.4f, accelerateRate * Time.deltaTime);
+            car.transform.position += car.transform.forward * car.speed * Time.deltaTime;
+
+            return true;
+        }
+
+        Material damagedMaterial;
+
+        Material DamagedMaterial
+        {
+            get
+            {
+                if (damagedMaterial) return damagedMaterial;
+
+                damagedMaterial = new Material(Material);
+                damagedMaterial.color = new Color(0.48f, 0.46f, 0.45f);
+                damagedMaterial.SetFloat("_Glossiness", 0.05f);
+
+                return damagedMaterial;
+            }
         }
 
         // ----- Spawning -----
@@ -335,12 +491,20 @@ namespace EndlessCarChase
 
             float cruise = ECCHighwayWorld.IsActive ? Random.Range(highwaySpeedRange.x, highwaySpeedRange.y) : Random.Range(speedRange.x, speedRange.y);
 
+            Vector3 laneForward = direction;
+            laneForward.y = 0;
+            laneForward.Normalize();
+
             cars.Add(new TrafficCar
             {
                 transform = root.transform,
+                body = body.transform,
                 speed = cruise,
                 cruiseSpeed = cruise,
                 radius = Mathf.Max(footprint.x, footprint.y) * 0.4f,
+                laneForward = laneForward,
+                laneSide = Vector3.Dot(root.transform.position, new Vector3(laneForward.z, 0, -laneForward.x)),
+                hasLane = ECCHighwayWorld.IsActive || ECCCityWorld.GetStreetSpacing(out spacing),
             });
         }
 
@@ -538,6 +702,8 @@ namespace EndlessCarChase
             if (Instance == this) Instance = null;
 
             if (templateRoot) Destroy(templateRoot.gameObject);
+
+            if (damagedMaterial) Destroy(damagedMaterial);
         }
     }
 }

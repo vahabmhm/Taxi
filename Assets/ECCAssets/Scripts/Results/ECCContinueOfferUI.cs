@@ -5,7 +5,7 @@ using UnityEngine.UI;
 namespace EndlessCarChase
 {
     /// <summary>
-    /// The shared "continue?" loss screen shown while the run is frozen ( «ماشینت نابود شد!», «وقت تمام شد!» ), on the
+    /// The shared "continue?" loss screen shown while the run is frozen ( «ماشینت از کار افتاد!», «وقت تمام شد!» ), on the
     /// shared result card ( ECCResultCard ): a countdown badge, a big pulsing rewarded-video button, an optional coin
     /// option and a decline button ( the countdown waits while a video is loading or the NoAds panel is open ). The continuation is applied by the caller, only after a verified rewarded video or a successful payment.
     /// </summary>

@@ -6,8 +6,15 @@ namespace EndlessCarChase.Modes
     /// The endless mode of the taxi game: an endless shift in the city. The shift clock runs down; every passenger
     /// brought to their destination adds time to it ( more for a good ride ) and pays the fare. The longer the shift,
     /// the more rival taxis are on the streets and the more demanding the passengers. The police only come after a
-    /// violation ( TaxiPolice ). The shift ends when the clock runs out or the taxi is wrecked; the record is the
-    /// money earned in one shift.
+    /// violation ( TaxiPolice ). The shift ends when ( TaxiShiftLoss ):
+    /// - the clock runs out, or the taxi is wrecked
+    /// - the police catch the taxi at 3 wanted stars or more ( fewer: only the fine )
+    /// - the driving license gets 12 penalty points ( seen violations; clean driving takes them away slowly )
+    /// - the last passengers' average rating falls below 2.5 ( the taxi company lets the driver go )
+    /// - the fines are 100 coins more than the fares of the shift ( bankrupt )
+    /// - three passengers were let down ( an accepted ride gave up, a hurry passenger arrived late, a follow ride lost )
+    /// Once per shift a rewarded video takes back what ended it ( not for a wreck: ECCRevive has its own offer ).
+    /// The result screen tells why the shift ended on a colored card. The record is the money earned in one shift.
     /// Add this component to the GameController object to tweak its values, otherwise it's added with the defaults.
     /// </summary>
     public class ECCEndlessMode : ECCGameModeBase
@@ -37,6 +44,9 @@ namespace EndlessCarChase.Modes
         [Tooltip("Seconds between two VIP passengers")]
         public float vipInterval = 70;
 
+        [Header("Loss rules")]
+        public TaxiShiftLossRules lossRules = new TaxiShiftLossRules();
+
         [Header("HUD")]
         [Tooltip("Position of the shift clock, measured from the top center of the screen")]
         public Vector2 hudPosition = new Vector2(0, -110);
@@ -61,6 +71,34 @@ namespace EndlessCarChase.Modes
 
         public float Elapsed { get; private set; }
 
+        /// <summary>
+        /// The shift's loss rules and their counters ( license points, let-down passengers, recent ratings )
+        /// </summary>
+        public TaxiShiftLoss Loss { get; private set; }
+
+        /// <summary>
+        /// Why the shift ended ( None while it goes on )
+        /// </summary>
+        public TaxiShiftEnd EndReason { get; private set; }
+
+        /// <summary>
+        /// Coins of fines the fares of this shift don't cover
+        /// </summary>
+        public int Debt
+        {
+            get { return Loss != null && session ? Loss.Debt(Fined, session.PlayerEarned) : 0; }
+        }
+
+        int Fined
+        {
+            get { return TaxiPolice.Instance ? TaxiPolice.Instance.TotalFined : 0; }
+        }
+
+        int Earned
+        {
+            get { return session ? session.PlayerEarned : 0; }
+        }
+
         public override GameModeType ModeType
         {
             get { return GameModeType.Endless; }
@@ -72,6 +110,9 @@ namespace EndlessCarChase.Modes
         int rivalsJoined;
         bool lowTimeWarned;
         bool ended;
+        bool offerOpen;
+        bool secondChanceUsed;
+        bool licenseWarned, ratingWarned, debtWarned, arrestWarned;
 
         public override void Initialize(ECCGameController controller)
         {
@@ -79,6 +120,8 @@ namespace EndlessCarChase.Modes
 
             TimeLeft = startTime;
             Elapsed = 0;
+            Loss = new TaxiShiftLoss(lossRules);
+            EndReason = TaxiShiftEnd.None;
         }
 
         /// <summary>
@@ -148,6 +191,10 @@ namespace EndlessCarChase.Modes
             session = TaxiSession.Begin(gameController, ShiftRules(0, startRivals, VipInterval), carName);
 
             TaxiSession.Delivered += OnDelivered;
+            TaxiSession.AcceptedGaveUp += OnAcceptedGaveUp;
+            TaxiPolice.Witnessed += OnWitnessed;
+            TaxiPolice.Caught += OnCaught;
+            TaxiPolice.StarsChanged += OnStarsChanged;
 
             // Rush hour, a concert, a police crackdown or a tourist tour now and then
             events = TaxiCityEvents.Create(gameController, session);
@@ -160,6 +207,10 @@ namespace EndlessCarChase.Modes
         void OnDestroy()
         {
             TaxiSession.Delivered -= OnDelivered;
+            TaxiSession.AcceptedGaveUp -= OnAcceptedGaveUp;
+            TaxiPolice.Witnessed -= OnWitnessed;
+            TaxiPolice.Caught -= OnCaught;
+            TaxiPolice.StarsChanged -= OnStarsChanged;
         }
 
         void OnDelivered(TaxiCab cab, TaxiPassenger passenger, int fare, int rating, int dropQuality)
@@ -175,11 +226,212 @@ namespace EndlessCarChase.Modes
             lowTimeWarned = false;
 
             if (hud) hud.Punch("+" + ECCUIKit.PersianDigits(Mathf.RoundToInt(bonus)) + " ثانیه");
+
+            // The passengers let down: a hurry passenger who arrived late, a follow ride whose car got away
+            if (passenger.kind == TaxiPassengerKind.Hurry && passenger.IsLate) Strike("مسافر عجول دیر رسید");
+            else if (passenger.followLost) Strike("ماشینی که باید تعقیبش می‌کردی رو گم کردی");
+
+            if (ended || offerOpen) return;
+
+            // The taxi company watches the last passengers' ratings
+            TaxiShiftEnd fired = Loss.AddRating(rating);
+
+            if (fired != TaxiShiftEnd.None)
+            {
+                EndShift(fired);
+                return;
+            }
+
+            if (Loss.RatingInDanger)
+            {
+                if (ratingWarned == false)
+                {
+                    ratingWarned = true;
+                    ECCHintBanner.Show("Icons/star", ECCCarTheme.CandyOrange, "شرکت از کارت راضی نیست!", "اگه مسافرها باز امتیاز کم بدن، اخراج می‌شی", 2.4f, ECCHintBanner.Kind.Urgent);
+                }
+            }
+            else ratingWarned = false;
+        }
+
+        // ----- The loss rules -----
+
+        void OnAcceptedGaveUp(TaxiPassenger passenger)
+        {
+            Strike("مسافری که قبول کرده بودی منتظر موند و رفت");
+        }
+
+        void Strike(string reason)
+        {
+            if (ended || offerOpen || IsPlaying == false) return;
+
+            TaxiShiftEnd end = Loss.AddStrike(reason);
+
+            if (hud) hud.Flash(TaxiShiftHUD.Chip.Strikes);
+
+            if (end != TaxiShiftEnd.None)
+            {
+                EndShift(end);
+                return;
+            }
+
+            ECCHintBanner.Show("Icons/close", ECCRuntimeUI.BadColor, "خطا " + ECCUIKit.PersianDigits(Loss.Strikes) + " از " + ECCUIKit.PersianDigits(lossRules.maxStrikes) + "!", reason, 2.4f, ECCHintBanner.Kind.Urgent);
+        }
+
+        void OnWitnessed(TaxiViolation violation)
+        {
+            if (ended || offerOpen || IsPlaying == false) return;
+
+            TaxiShiftEnd end = Loss.AddViolation(violation);
+
+            if (hud) hud.Flash(TaxiShiftHUD.Chip.License);
+
+            if (end != TaxiShiftEnd.None)
+            {
+                EndShift(end);
+                return;
+            }
+
+            if (Loss.LicenseInDanger)
+            {
+                if (licenseWarned == false)
+                {
+                    licenseWarned = true;
+                    ECCHintBanner.Show("Icons/shield", ECCRuntimeUI.BadColor, "گواهینامه‌ات در خطره!", ECCUIKit.PersianDigits(Loss.LicensePoints) + " از " + ECCUIKit.PersianDigits(lossRules.licenseMax) + " نمره‌ی منفی؛ تمیز رانندگی کن", 2.4f, ECCHintBanner.Kind.Urgent);
+                }
+            }
+            else licenseWarned = false;
+        }
+
+        void OnCaught(int paid, int stars)
+        {
+            if (ended || offerOpen || IsPlaying == false) return;
+
+            TaxiShiftEnd end = Loss.CheckArrest(stars);
+
+            if (end != TaxiShiftEnd.None) EndShift(end);
+        }
+
+        void OnStarsChanged(int stars)
+        {
+            if (ended || offerOpen) return;
+
+            if (stars >= lossRules.arrestStars)
+            {
+                if (arrestWarned == false)
+                {
+                    arrestWarned = true;
+                    ECCHintBanner.Show("Icons/lock", ECCRuntimeUI.BadColor, "اگه الان بگیرنت، شیفت تمومه!", "با " + ECCUIKit.PersianDigits(lossRules.arrestStars) + " ستاره نایست؛ از پلیس دور شو", 2.4f, ECCHintBanner.Kind.Urgent);
+                }
+            }
+            else arrestWarned = false;
+        }
+
+        void CheckDebt()
+        {
+            TaxiShiftEnd end = Loss.CheckDebt(Fined, Earned);
+
+            if (end != TaxiShiftEnd.None)
+            {
+                EndShift(end);
+                return;
+            }
+
+            if (Debt >= lossRules.bankruptDebt / 2)
+            {
+                if (debtWarned == false)
+                {
+                    debtWarned = true;
+                    ECCHintBanner.Show("Icons/target", ECCRuntimeUI.BadColor, "داری ورشکست می‌شی!", "جریمه‌هات از کرایه‌هات بیشتر شده؛ یه مسافر برسون", 2.4f, ECCHintBanner.Kind.Urgent);
+                }
+            }
+            else debtWarned = false;
+        }
+
+        /// <summary>
+        /// A loss rule ended the shift: once per shift a rewarded video can take it back ( the game is frozen meanwhile ),
+        /// otherwise the shift ends with the reason on the result screen
+        /// </summary>
+        void EndShift(TaxiShiftEnd reason)
+        {
+            if (ended || offerOpen) return;
+
+            if (secondChanceUsed || reason == TaxiShiftEnd.Wrecked)
+            {
+                FinishShift(reason);
+                return;
+            }
+
+            offerOpen = true;
+            secondChanceUsed = true;
+
+            if (session && session.Player) session.Player.car.throttle = 0;
+
+            Time.timeScale = 0;
+
+            ECCContinueOfferUI.Show(new ECCContinueOfferUI.Options
+            {
+                title = TaxiShiftLoss.GetTitle(reason),
+                reason = Loss.Describe(reason, Fined, Earned),
+                videoLabel = Loss.SecondChanceLabel(reason),
+                videoTag = "فرصت دوباره",
+                placement = "shift_continue",
+                coinPrice = 0,
+                decisionTime = 8,
+                onVideoRewarded = delegate { SecondChance(reason); },
+                onDeclined = delegate
+                {
+                    offerOpen = false;
+                    Time.timeScale = 1;
+                    FinishShift(reason);
+                },
+            });
+        }
+
+        /// <summary>
+        /// After a verified rewarded video only: the shift goes on without what ended it
+        /// </summary>
+        void SecondChance(TaxiShiftEnd reason)
+        {
+            offerOpen = false;
+            Time.timeScale = 1;
+
+            if (ended) return;
+
+            Loss.Forgive(reason, Fined, Earned);
+
+            if (reason == TaxiShiftEnd.TimeUp)
+            {
+                TimeLeft = Mathf.Min(maxTime, Mathf.Max(0, TimeLeft) + lossRules.secondChanceTime);
+                lowTimeWarned = false;
+            }
+
+            ECCCar player = gameController.playerObject;
+
+            if (player) player.invulnerableTime = Mathf.Max(player.invulnerableTime, 3);
+
+            licenseWarned = ratingWarned = debtWarned = arrestWarned = false;
+
+            ECCHintBanner.Show("Icons/play", ECCRuntimeUI.GoodColor, "شیفت ادامه داره!", "این بار دیگه فرصت دوباره نداری", 2.2f, ECCHintBanner.Kind.Urgent);
+        }
+
+        void FinishShift(TaxiShiftEnd reason)
+        {
+            if (ended) return;
+
+            ended = true;
+            EndReason = reason;
+
+            if (session && session.Player) session.Player.car.throttle = 0;
+
+            gameController.Fail();
         }
 
         public override void OnGameOver()
         {
             ended = true;
+
+            // Not ended by a loss rule: the taxi was wrecked ( or the clock ran out )
+            if (EndReason == TaxiShiftEnd.None) EndReason = gameController.playerObject && gameController.playerObject.health <= 0 ? TaxiShiftEnd.Wrecked : TaxiShiftEnd.TimeUp;
 
             if (hud) hud.Hide();
             if (TaxiHUD.Instance) TaxiHUD.Instance.Hide();
@@ -206,7 +458,7 @@ namespace EndlessCarChase.Modes
                 PlayerPrefs.Save();
             }
 
-            ECCEndlessResultUI.Show(gameController, score, gameController.highScore, newRecord, WantedLevel);
+            ECCEndlessResultUI.Show(gameController, score, gameController.highScore, newRecord, WantedLevel, EndReason, Loss != null ? Loss.Describe(EndReason, Fined, Earned) : string.Empty);
 
             // Freeze the game behind the result screen
             Time.timeScale = 0;
@@ -214,10 +466,16 @@ namespace EndlessCarChase.Modes
 
         void Update()
         {
-            if (IsPlaying == false || ended || session == null) return;
+            if (IsPlaying == false || ended || offerOpen || session == null) return;
 
             Elapsed += Time.deltaTime;
             TimeLeft -= Time.deltaTime;
+
+            Loss.Tick(Time.deltaTime);
+
+            CheckDebt();
+
+            if (ended || offerOpen) return;
 
             // One more rival now and then; the passengers get more demanding
             int rivals = Mathf.Min(maxRivals, startRivals + Mathf.FloorToInt(Elapsed / rivalInterval));
@@ -246,14 +504,9 @@ namespace EndlessCarChase.Modes
             if (TimeLeft <= 0)
             {
                 TimeLeft = 0;
-                ended = true;
 
-                // Passengers still on board are let out
-                if (session.Player) session.Player.car.throttle = 0;
-
-                ECCToast.Show("پایان شیفت!", ECCRuntimeUI.StarColor, ECCUIKit.PersianDigits(session.PlayerDeliveries) + " مسافر رسوندی", 2);
-
-                gameController.Fail();
+                // The second chance ( +30 seconds, once per shift ) or the end of the shift
+                EndShift(TaxiShiftEnd.TimeUp);
             }
         }
     }

@@ -52,6 +52,7 @@ namespace EndlessCarChase
             rival.reckless = Random.value < rival.recklessChance;
 
             car.avoidObstacles = true;
+            car.speed *= TaxiDriver.SpeedScale;
             car.throttle = 1;
             car.aiTarget = rival.SteerTarget;
 

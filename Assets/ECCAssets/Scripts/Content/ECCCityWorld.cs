@@ -22,8 +22,8 @@ namespace EndlessCarChase
         [Tooltip("Cells per city block side ( between two streets )")]
         public int blockCells = 2;
 
-        [Tooltip("Cells built around the player in each direction")]
-        public int viewCells = 6;
+        [Tooltip("Cells built around the player in each direction ( the chase camera looks far along the streets; the fog hides the end )")]
+        public int viewCells = 7;
 
         [Tooltip("How far from a street's center line a car's center may go ( half the street plus the sidewalk, minus the car )")]
         public float streetHalfWidth = 5.8f;
@@ -133,11 +133,27 @@ namespace EndlessCarChase
             active = new GameObject("CityWorld").AddComponent<ECCCityWorld>();
             active.gameController = gameController;
 
+            // Listens to the spawner right away ( not in Start, a frame later ), so not even the first rock or tree
+            // of the open ground lands on a street, and removes the ones spawned before the city was turned on
+            ECCSpawnAroundObject.ObjectSpawned += active.OnObjectSpawned;
+            RemoveObstacles();
+
             // The old ground follows the car and would cover the street tiles: only its drawing is turned off
             // ( its collider stays, for the ground raycasts )
             HideGround(gameController);
 
             return active;
+        }
+
+        /// <summary>
+        /// No rocks or trees of the open ground in the city: removes the ones already in the scene
+        /// </summary>
+        static void RemoveObstacles()
+        {
+            foreach (ECCObstacle obstacle in FindObjectsByType<ECCObstacle>(FindObjectsSortMode.None))
+            {
+                if (obstacle) Destroy(obstacle.gameObject);
+            }
         }
 
         static void HideGround(ECCGameController gameController)
@@ -154,8 +170,6 @@ namespace EndlessCarChase
             poolRoot = new GameObject("Pool").transform;
             poolRoot.SetParent(transform, false);
             poolRoot.gameObject.SetActive(false);
-
-            ECCSpawnAroundObject.ObjectSpawned += OnObjectSpawned;
 
             MoveCameraBack();
         }

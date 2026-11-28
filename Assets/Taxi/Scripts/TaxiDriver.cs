@@ -3,9 +3,12 @@ using UnityEngine;
 namespace EndlessCarChase
 {
     /// <summary>
-    /// The player's taxi. The car drives on by itself ( as in the chase ) and the player steers it; holding the brake
-    /// ( the big button, or Space / S / Down on a keyboard ) slows it down to a stop, letting go speeds it up again.
-    /// Stopping in a passenger's ring takes them on board; their destination gets a beacon and the guide arrow
+    /// The player's taxi. The car drives on by itself at its cruising speed and the player steers it:
+    /// - the gas pedal ( right of the steering wheel, or W / Up ) speeds it up, at most 20% over the cruising speed
+    /// - the brake pedal ( left of the steering wheel, or Space / S / Down ) slows it down while held, down to a stop
+    /// - with neither held it goes back to the cruising speed
+    /// Driving into the ring of a waiting passenger who fits in the car, the taxi stops by itself and waits until the
+    /// passenger is in ( the gas pedal drives on without them ). Their destination gets a beacon and the guide arrow
     /// points at it. Bumps and crashes during a ride lower the passengers' rating
     /// </summary>
     public class TaxiDriver : TaxiCab
@@ -16,19 +19,38 @@ namespace EndlessCarChase
         [Tooltip("How quickly the car speeds up again after the brake is let go ( throttle per second )")]
         public float accelerateRate = 0.75f;
 
+        [Tooltip("How quickly the gas pedal speeds the car up over its cruising speed, and lets it fall back ( throttle per second )")]
+        public float gasRate = 0.6f;
+
+        [Tooltip("How quickly the taxi brakes by itself for a waiting passenger ( throttle per second )")]
+        public float autoStopRate = 2.4f;
+
+        [Tooltip("Seconds the taxi stands still for a passenger who doesn't get in before it gives up on them")]
+        public float autoStopPatience = 2.5f;
+
         [Tooltip("Seconds between two honks")]
         public float honkCooldown = 1.2f;
 
         [Tooltip("Waiting passengers this close hear the horn and wave")]
         public float honkRadius = 32;
 
-        // Set by the HUD's brake button
+        // Every car of the taxi city ( the player, the rival taxis, the followed car, the police ) drives with this
+        // part of its chase game speed
+        public const float SpeedScale = 0.7f;
+
+        // Set by the HUD's pedals
         internal bool brakeButton;
+        internal bool gasButton;
 
         public static TaxiDriver Instance { get; private set; }
 
         float nextHonk;
         ECCPowerUpManager powerUps;
+
+        // The passenger the taxi is stopping for by itself, and the ones it gave up on or drove past with the gas
+        TaxiPassenger autoStopFor;
+        float autoStopWait;
+        readonly System.Collections.Generic.List<TaxiPassenger> skipped = new System.Collections.Generic.List<TaxiPassenger>();
 
         public override bool IsPlayer
         {
@@ -43,6 +65,24 @@ namespace EndlessCarChase
 
                 return Input.GetKey(KeyCode.Space) || Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow);
             }
+        }
+
+        public bool IsGassing
+        {
+            get
+            {
+                if (gasButton) return true;
+
+                return Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow);
+            }
+        }
+
+        /// <summary>
+        /// True while the taxi brakes by itself for a passenger, or waits while they get in
+        /// </summary>
+        public bool IsAutoStopping
+        {
+            get { return autoStopFor != null || boarding != null; }
         }
 
         /// <summary>
@@ -77,6 +117,10 @@ namespace EndlessCarChase
             driver.car = player;
             driver.seats = SeatsFor(carName);
             driver.displayName = "تو";
+
+            // A city taxi cruises slower than a car in the chase ( the gas pedal adds up to 20% )
+            player.speed *= SpeedScale;
+            player.throttle = 1;
 
             // Better handling also brakes better
             driver.brakeRate *= 1 + ECCUpgrades.GetLevel(carName, ECCUpgradeType.Handling) * 0.08f;
@@ -125,14 +169,131 @@ namespace EndlessCarChase
 
             if (car && driving)
             {
-                float target = IsBraking ? 0 : 1;
+                UpdateAutoStop();
 
-                car.throttle = Mathf.MoveTowards(car.throttle, target, (target < car.throttle ? brakeRate : accelerateRate) * Time.deltaTime);
+                float target;
+                float rate;
+
+                if (IsBraking)
+                {
+                    // The brake pedal: slower and slower while held, down to a stop
+                    target = 0;
+                    rate = brakeRate;
+                }
+                else if (IsAutoStopping)
+                {
+                    // Stopping by itself in a passenger's ring, and standing while they get in
+                    target = 0;
+                    rate = autoStopRate;
+                }
+                else if (IsGassing)
+                {
+                    target = ECCCar.MaxThrottle;
+                    rate = car.throttle < 1 ? accelerateRate + gasRate : gasRate;
+                }
+                else
+                {
+                    // Back to the cruising speed
+                    target = 1;
+                    rate = car.throttle > 1 ? gasRate : accelerateRate;
+                }
+
+                car.throttle = Mathf.MoveTowards(car.throttle, target, rate * Time.deltaTime);
             }
 
             if (Input.GetKeyDown(KeyCode.H)) Honk();
 
             base.Update();
+        }
+
+        // ----- Stopping for passengers by itself -----
+
+        void UpdateAutoStop()
+        {
+            skipped.RemoveAll(passenger => passenger == null || passenger.IsWaiting == false);
+
+            if (autoStopFor != null)
+            {
+                bool keep = autoStopFor.IsWaiting && boarding == null && WantsToStopFor(autoStopFor);
+
+                // The gas pedal drives on without the passenger
+                if (IsGassing) keep = false;
+
+                // Standing but the passenger doesn't get in ( stopped outside the ring, or a rule forbids them ): give up
+                autoStopWait = IsStopped ? autoStopWait + Time.deltaTime : 0;
+
+                if (autoStopWait > autoStopPatience) keep = false;
+
+                if (keep == false)
+                {
+                    // Not again for the same passenger, unless they got in meanwhile
+                    if (autoStopFor && autoStopFor.IsWaiting && boarding != autoStopFor) skipped.Add(autoStopFor);
+
+                    autoStopFor = null;
+                    autoStopWait = 0;
+                }
+
+                return;
+            }
+
+            if (boarding != null || IsGassing || IsBraking) return;
+
+            autoStopFor = PassengerToStopFor();
+            autoStopWait = 0;
+        }
+
+        bool WantsToStopFor(TaxiPassenger passenger)
+        {
+            return passenger.Seats <= FreeSeats && CanTake(passenger) && skipped.Contains(passenger) == false;
+        }
+
+        /// <summary>
+        /// A waiting passenger whose ring the taxi comes to a stop in if it starts braking now: ahead of it ( or
+        /// under it ), close to its line, within its braking distance plus a little
+        /// </summary>
+        TaxiPassenger PassengerToStopFor()
+        {
+            Vector3 position = car.transform.position;
+            Vector3 forward = car.transform.forward;
+            forward.y = 0;
+
+            if (forward.sqrMagnitude < 0.0001f) return null;
+
+            forward.Normalize();
+
+            float speed = car.CurrentSpeed;
+
+            // The throttle falls by autoStopRate a second, so the car loses speed * autoStopRate m/s every second
+            float brakingDistance = speed * speed / (2 * Mathf.Max(0.1f, car.speed * autoStopRate));
+            float reach = ZoneReach;
+
+            TaxiPassenger best = null;
+            float bestAhead = float.MaxValue;
+
+            foreach (TaxiPassenger passenger in TaxiPassenger.All)
+            {
+                if (passenger == null || passenger.IsWaiting == false || WantsToStopFor(passenger) == false) continue;
+
+                Vector3 offset = passenger.pickup.zone - position;
+                offset.y = 0;
+
+                float ahead = Vector3.Dot(offset, forward);
+                float side = Mathf.Abs(offset.x * forward.z - offset.z * forward.x);
+
+                // The car passes through the ring
+                if (side > reach * 0.85f) continue;
+
+                // Close enough to stop near the middle of the ring, and not already past it
+                if (ahead > brakingDistance + 0.5f || ahead < -reach * 0.5f) continue;
+
+                if (ahead < bestAhead)
+                {
+                    best = passenger;
+                    bestAhead = ahead;
+                }
+            }
+
+            return best;
         }
 
         public bool CanHonk
